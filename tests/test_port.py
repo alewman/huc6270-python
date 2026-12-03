@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """The VDC's bus port and VRAM access against pcetech section 5 and the Hudson VDC manual."""
 
 import random
