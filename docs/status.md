@@ -22,6 +22,16 @@ row), `test_pictures.py` (16: background, BXR/BYR, layer enables, sprite priorit
 collision and overflow, both DMAs, the CPU slot), `test_board_options.py` (14: the line geometry
 parameters, the 16-bit port with the word/byte-pair property, raw pixels).
 
+### `vram_words` (2026-12-08)
+
+| Rung | Command | Count | Measured |
+| --- | --- | --- | --- |
+| Lint | `.venv/bin/ruff check . && .venv/bin/ruff format --check .` | clean | 2026-12-08 |
+| Unit tests, CPython 3.14 and PyPy 3.11 | `pytest -q` | **68 passed** each (three new: the parameter, the upper half as memory or mirror, tiles, sprites and the SAT DMA from above $8000) | 2026-12-08 |
+| Seeded faults | `scripts/seeded_faults.py --jobs 2` | **49/49 caught** (three new) | 2026-12-08 |
+
+The default (0x8000) leaves every PC Engine path as it was.
+
 ## Downstream: the boards' gates on this core
 
 pcengine-python (and supergrafx-python, pcenginecd-python through it) repinned to this core on

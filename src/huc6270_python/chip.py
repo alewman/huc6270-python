@@ -40,6 +40,9 @@ from huc6270_python.dma import DmaEngine
 from huc6270_python.sequencer import Sequencer, VPhase
 
 VRAM_WORDS = 0x8000  # [hw: pcetech 5] 64 KiB; the upper half of the 128 KiB space mirrors it
+# The chip addresses 64K words (MA0-MA15); a board fits 32K (the PC Engine, the default) or the
+# whole space (`vram_words=0x10000`: pcfx-python, OBSERVED from a disc's SAT at $FF00).
+VRAM_SPACE = 0x10000
 
 # The line geometry of the PC Engine's sync generator, the defaults of `line_clocks` and
 # `hsync_clocks`. They are the board's values, not the chip's (the VCE drives /HSYN and /VSYN
@@ -74,6 +77,7 @@ class Vdc:
         hsync_clocks: int = HSYNC_CLOCKS,
         port_width: int = 8,
         raw_pixels: bool = False,
+        vram_words: int = VRAM_WORDS,
     ) -> None:
         if port_width not in (8, 16):
             raise ValueError(f"port_width is the 8/16 pin: 8 or 16, not {port_width}")
@@ -87,6 +91,11 @@ class Vdc:
         # `pixel_row` with the DISP pin as bit 9 (the PC-FX's HuC6261 is given the pins); False
         # (the PC Engine) gives the nine bits VD0-VD7 + SP8G alone, as the VCE takes them.
         self.raw_pixels = raw_pixels
+        # The VRAM fitted, in words: 32K (the PC Engine: the upper half of the space is a
+        # mirror whose writes are ignored and whose reads give 0 here, U23) or the whole 64K.
+        if vram_words not in (VRAM_WORDS, VRAM_SPACE):
+            raise ValueError(f"vram_words is 0x8000 or 0x10000, not {vram_words:#x}")
+        self.vram_words = vram_words
         self.regs = r.VdcRegisters()
         self._hold = hold
         # The board's wait (issue 0004): run the whole machine, line clock included, until this
@@ -95,10 +104,10 @@ class Vdc:
         self._serve = serve
         # U7: zeros by default, random on request.
         if power_on is None:
-            self.vram = array("H", bytes(VRAM_WORDS * 2))
+            self.vram = array("H", bytes(vram_words * 2))
             self.sat = array("H", bytes(256 * 2))
         else:
-            self.vram = array("H", (power_on.getrandbits(16) for _ in range(VRAM_WORDS)))
+            self.vram = array("H", (power_on.getrandbits(16) for _ in range(vram_words)))
             self.sat = array("H", (power_on.getrandbits(16) for _ in range(256)))
         self.status = 0
         self.now = 0  # master-clock time of the sequencer event being handled
@@ -228,7 +237,7 @@ class Vdc:
         fetched = (2 * (e - 2), 2 * (e - 2), e - 2, (e - 2) // 2)[sm]
         fetched = max(0, min(sprites.SPRITE_LIMIT, fetched))
         entries, overflow = sprites.scan(
-            self.vram, VRAM_WORDS, self.sat, line, mwr, searched=searched
+            self.vram, self.vram_words, self.sat, line, mwr, searched=searched
         )
         if len(entries) > fetched:
             entries = entries[:fetched]
@@ -270,7 +279,7 @@ class Vdc:
         if cr & 0x80:
             pixels = self._background.row(
                 self.vram,
-                VRAM_WORDS,
+                self.vram_words,
                 self._mwr_cache | (self.regs.mwr & 0x80),  # [mfr: MWR CM "with the next line"]
                 self._bg_x_offset,
                 self._bg_y_offset,
@@ -312,13 +321,13 @@ class Vdc:
     def commit_pending(self) -> None:
         if self._pending_write is not None:
             address, word = self._pending_write
-            if address < VRAM_WORDS:  # [hw] writes to the mirrored half are ignored
+            if address < self.vram_words:  # [hw] writes to the mirrored half are ignored
                 self.vram[address] = word
             self._pending_write = None
         if self._pending_read is not None:
             address = self._pending_read
             # Mirrored reads "sometimes return corrupted data" [hw]; U23: this model reads 0.
-            self.regs.read_buffer = self.vram[address] if address < VRAM_WORDS else 0
+            self.regs.read_buffer = self.vram[address] if address < self.vram_words else 0
             self._pending_read = None
 
     # -- the CPU's port -----------------------------------------------------------------------

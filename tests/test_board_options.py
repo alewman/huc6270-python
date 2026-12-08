@@ -244,3 +244,52 @@ def test_a_longer_line_lets_a_late_display_start():
         rows = [row for (frame, _), row in raster.rows.items() if frame == 1]
         assert all(len(row) == line_clocks // 4 for row in rows)
         assert any(p & DISP for row in rows for p in row) == drawn
+
+
+# -- the VRAM fitted -----------------------------------------------------------------------------
+
+
+def test_vram_words_is_32k_or_64k_and_32k_is_the_default():
+    assert len(Vdc().vram) == 0x8000 and Vdc().vram_words == 0x8000
+    assert len(Vdc(vram_words=0x10000).vram) == 0x10000
+    with pytest.raises(ValueError):
+        Vdc(vram_words=0x4000)
+
+
+@pytest.mark.parametrize("words", [0x8000, 0x10000])
+def test_the_upper_half_is_memory_only_when_fitted(words):
+    vdc = Vdc(vram_words=words)
+    reg(vdc, r.MAWR, 0xFF00)
+    reg(vdc, r.VRW, 0x1234)
+    reg(vdc, r.MARR, 0xFF00)
+    vdc.write(0, r.VRW, 0)
+    value = vdc.read(2, 0) | vdc.read(3, 0) << 8
+    assert value == (0x1234 if words == 0x10000 else 0)
+
+
+def test_64k_words_draw_tiles_sprites_and_the_sprite_table_from_the_upper_half():
+    vdc = Vdc(vram_words=0x10000)
+    for i in range(32 * 32):
+        vdc.vram[i] = 0xA00  # tile $A00 = VRAM $A000: zeros
+    vdc.vram[0] = 0x3000 | 0x880  # BAT (0, 0): palette 3, tile $880 = VRAM $8800
+    for y in range(8):
+        vdc.vram[0x8800 + y] = 0xFF  # plane 0 set: colour 1
+    cell = 0x240  # VRAM $9000
+    for plane in range(4):
+        vdc.vram[cell * 64 + 16 * plane] = 0xFFFF if 9 >> plane & 1 else 0
+    for i, word in enumerate([64, 32 + 16, cell << 1, 5]):
+        vdc.vram[0xFF00 + i] = word
+    standard_display(vdc, cr=0x00C8)
+    raster = Raster(vdc)
+    raster.run_frames(1)
+    reg(vdc, r.DCR, 0x0001, raster.mclk)
+    reg(vdc, r.SATB, 0xFF00, raster.mclk)
+    vdc.status = 0
+    raster.step_until(lambda: vdc.status & r.VD, step=1)
+    assert list(vdc.sat[:4]) == [64, 32 + 16, cell << 1, 5]
+    reg(vdc, r.CR, 0x00C0, raster.mclk)
+    frame = raster.mclk // (263 * LINE_CLOCKS) + 1
+    raster.run_to((frame * 263 + FIRST_LINE + 2) * LINE_CLOCKS)
+    line = raster.rows[(frame, FIRST_LINE)]
+    assert line[FIRST_DOT : FIRST_DOT + 8] == [0x031] * 8
+    assert line[FIRST_DOT + 16 : FIRST_DOT + 32] == [0x100 | 0x50 | 9] * 16

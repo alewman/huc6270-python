@@ -62,8 +62,26 @@ FAULTS = [
     (
         "writes to the mirrored half land in VRAM",
         "chip.py",
-        "            if address < VRAM_WORDS:  # [hw] writes to the mirrored half are ignored\n                self.vram[address] = word",
-        "            self.vram[address & (VRAM_WORDS - 1)] = word",
+        "            if address < self.vram_words:  # [hw] writes to the mirrored half are ignored\n                self.vram[address] = word",
+        "            self.vram[address & (self.vram_words - 1)] = word",
+    ),
+    (
+        "64K words: the sprites read only the lower half",
+        "chip.py",
+        "            self.vram, self.vram_words, self.sat, line, mwr, searched=searched",
+        "            self.vram, VRAM_WORDS, self.sat, line, mwr, searched=searched",
+    ),
+    (
+        "64K words: reads of the upper half give 0",
+        "chip.py",
+        "            self.regs.read_buffer = self.vram[address] if address < self.vram_words else 0",
+        "            self.regs.read_buffer = self.vram[address] if address < VRAM_WORDS else 0",
+    ),
+    (
+        "64K words: the background reads only the lower half",
+        "chip.py",
+        "                self.vram,\n                self.vram_words,",
+        "                self.vram,\n                VRAM_WORDS,",
     ),
     (
         "increment table wrong",
