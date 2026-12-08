@@ -26,7 +26,8 @@ parameters, the 16-bit port with the word/byte-pair property, raw pixels).
 
 pcengine-python (and supergrafx-python, pcenginecd-python through it) repinned to this core on
 2026-12-07 with every gate unchanged: their docs/status.md. The Rust transcription is
-huc6270-rust (its own docs/status.md).
+huc6270-rust (its own docs/status.md: 80 generated lockstep cases against this core, identical,
+all at `bd8ac38`), with its fast fork huc6270-rust-fast.
 
 ## Open
 
