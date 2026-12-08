@@ -8,7 +8,7 @@ and name, no flips and no priority. Only names 0-2047 exist in 64 KiB of VRAM; t
 0 here (U23).
 
 The line is drawn in one go when the display width begins, from the scroll offsets taken then
-(vdc/sequencer.py; U3, provisional); a VRAM change during the line shows on the next one.
+(sequencer.py; U3, provisional); a VRAM change during the line shows on the next one.
 """
 
 from __future__ import annotations

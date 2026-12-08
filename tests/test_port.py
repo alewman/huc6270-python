@@ -3,8 +3,8 @@
 
 import random
 
-from pcengine_python.vdc import Vdc
-from pcengine_python.vdc import regs as r
+from huc6270_python import Vdc
+from huc6270_python import regs as r
 
 
 def reg(vdc, register, value, mclk=0):
@@ -192,7 +192,7 @@ def test_power_up_vram_zero_by_default_random_on_request():
 def test_busy_is_not_cleared_by_a_status_read_and_never_raises_irq1():
     """[mfr: HuC6270 manual 2.1.3] the status register clears on read except BSY, and 'even if
     BSY is set, no interrupt request will occur'."""
-    from pcengine_python.vdc import regs as regs_
+    from huc6270_python import regs as regs_
 
     vdc = Vdc()
     vdc._pending_write = (0, 1)

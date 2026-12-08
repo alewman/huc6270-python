@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# The fault table keeps each fault on one line, as the file it edits (E501 is off for scripts/).
+"""Seeded one-line faults in the chip, each run through the unit tests.
+
+A gate that cannot fail proves nothing (methodology, "Gates"). Each fault replaces one exact
+fragment (it must occur once in its file) in a fresh copy of ``src/`` and ``tests/`` (fresh
+timestamps), then runs the tests there; the fault is caught when they fail. A fault that changes
+nothing observable is an equivalent mutant: listed with its reason, not counted. Downstream, the
+boards' own gates (pcengine-python's pictures and the Rust lockstep) see the chip again.
+
+    nice taskset -c 0-19,21-31 .venv/bin/python -I scripts/seeded_faults.py [--jobs 2] [--only N]
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PKG = "src/huc6270_python/"
+
+# (name, file, old, new)
+FAULTS = [
+    # the port and VRAM access
+    (
+        "register select keeps six bits",
+        "chip.py",
+        "            regs.select = value & 0x1F\n            return",
+        "            regs.select = value & 0x3F\n            return",
+    ),
+    (
+        "VWR LSB written straight to VRAM",
+        "chip.py",
+        "            if not msb:\n                regs.write_latch = value\n                return",
+        "            if not msb:\n                regs.write_latch = value\n                self.vram[regs.value[r.MAWR] & 0x7FFF] = value\n                return",
+    ),
+    (
+        "MAWR does not advance",
+        "chip.py",
+        "            regs.value[r.MAWR] = (address + regs.increment) & 0xFFFF",
+        "            regs.value[r.MAWR] = address",
+    ),
+    (
+        "MARR does not advance after a VRR read",
+        "chip.py",
+        "            self.regs.value[r.MARR] = (self.regs.value[r.MARR] + self.regs.increment) & 0xFFFF\n            self._pending_read = self.regs.value[r.MARR]\n            self._schedule_commit(mclk)\n        return value\n\n    def write(",
+        "            self._pending_read = self.regs.value[r.MARR]\n            self._schedule_commit(mclk)\n        return value\n\n    def write(",
+    ),
+    (
+        "status read does not clear the flags",
+        "chip.py",
+        "            value = self.status | (r.BSY if self.bsy else 0)\n            self.status &= ~r.IRQ_BITS\n            return value\n        if port == 1:",
+        "            value = self.status | (r.BSY if self.bsy else 0)\n            return value\n        if port == 1:",
+    ),
+    (
+        "writes to the mirrored half land in VRAM",
+        "chip.py",
+        "            if address < VRAM_WORDS:  # [hw] writes to the mirrored half are ignored\n                self.vram[address] = word",
+        "            self.vram[address & (VRAM_WORDS - 1)] = word",
+    ),
+    (
+        "increment table wrong",
+        "regs.py",
+        "INCREMENTS = (1, 32, 64, 128)",
+        "INCREMENTS = (1, 32, 64, 64)",
+    ),
+    (
+        "CPU slots every dot in mode 0",
+        "chip.py",
+        "CPU_SLOTS = ((0, 2, 4, 6), (2,), (2,), ())",
+        "CPU_SLOTS = ((0, 1, 2, 3, 4, 5, 6, 7), (2,), (2,), ())",
+    ),
+    (
+        "BYR write does not reload the counter",
+        "chip.py",
+        "            self._bg_y_counter = regs.value[r.BYR] & 0x1FF\n        elif msb and register == r.MARR:",
+        "            pass\n        elif msb and register == r.MARR:",
+    ),
+    # the line machine
+    (
+        "line step at the sync's fall",
+        "sequencer.py",
+        "        step_at = mclk + chip.hsync_clocks",
+        "        step_at = mclk",
+    ),
+    (
+        "display start one character late",
+        "sequencer.py",
+        "        start = now + (chip.regs.hds + 1) * CHARACTER_DOTS * self.divider",
+        "        start = now + (chip.regs.hds + 2) * CHARACTER_DOTS * self.divider",
+    ),
+    (
+        "display one character narrower",
+        "sequencer.py",
+        "        width = (chip.regs.hdw + 1) * CHARACTER_DOTS * self.divider",
+        "        width = chip.regs.hdw * CHARACTER_DOTS * self.divider",
+    ),
+    (
+        "VDS counts one line fewer",
+        "sequencer.py",
+        '            self.lines_left = regs.vds + 2  # [mfr: VPR "N-2"]',
+        "            self.lines_left = regs.vds + 1",
+    ),
+    (
+        "VDW counts one line more",
+        "sequencer.py",
+        '            self.lines_left = regs.vdw + 1  # [mfr: VDW "N-1"]',
+        "            self.lines_left = regs.vdw + 2",
+    ),
+    (
+        "raster counter not reset before the display",
+        "sequencer.py",
+        "            self.rcr_count = 0  # [mfr: RCR] 64 on the line before the display period",
+        "            pass",
+    ),
+    (
+        "raster compare off by one",
+        "chip.py",
+        "        if count == self.regs.rcr - 0x40 and self.regs.cr & r.CR_RASTER_IRQ:",
+        "        if count == self.regs.rcr - 0x41 and self.regs.cr & r.CR_RASTER_IRQ:",
+    ),
+    (
+        "raster compare ignores its enable",
+        "chip.py",
+        "        if count == self.regs.rcr - 0x40 and self.regs.cr & r.CR_RASTER_IRQ:",
+        "        if count == self.regs.rcr - 0x40:",
+    ),
+    (
+        "vblank ignores its enable",
+        "chip.py",
+        "        if self.regs.cr & r.CR_VBLANK_IRQ:\n            self.status |= r.VD",
+        "        if True:\n            self.status |= r.VD",
+    ),
+    (
+        "vblank_dots taken as characters",
+        "sequencer.py",
+        "                when = step_at + self.vblank_dots * divider",
+        "                when = step_at + self.vblank_dots * 8 * divider",
+    ),
+    (
+        "a cut display period has no vertical blanking",
+        "sequencer.py",
+        "            self._vblank_owed = True  # cut short",
+        "            self._vblank_owed = False  # cut short",
+    ),
+    (
+        "burst mode never taken",
+        "sequencer.py",
+        "            burst = not regs.cr & (r.CR_SPRITES | r.CR_BACKGROUND)",
+        "            burst = False",
+    ),
+    (
+        "line_clocks ignored in the display end",
+        "sequencer.py",
+        "        if start < self.origin + chip.line_clocks + chip.hsync_clocks:",
+        "        if start < self.origin + 1365 + chip.hsync_clocks:",
+    ),
+    # the pictures
+    (
+        "row length ignores line_clocks",
+        "chip.py",
+        "        dots = self.line_clocks // seq.divider",
+        "        dots = 1365 // seq.divider",
+    ),
+    (
+        "background enable ignored",
+        "chip.py",
+        "        if cr & 0x80:\n            pixels = self._background.row(",
+        "        if True:\n            pixels = self._background.row(",
+    ),
+    (
+        "BAT palette nibble lost",
+        "background.py",
+        "            palette = (bat >> 8) & 0xF0",
+        "            palette = 0",
+    ),
+    ("BXR fine scroll ignored", "background.py", "        skip = x_offset & 7", "        skip = 0"),
+    (
+        "tile planes 2 and 3 swapped",
+        "background.py",
+        "    p2, p3 = _BITS[w1 & 0xFF], _BITS[w1 >> 8]",
+        "    p3, p2 = _BITS[w1 & 0xFF], _BITS[w1 >> 8]",
+    ),
+    (
+        "sprite Y origin 63",
+        "sprites.py",
+        "        y = (w0 & 0x3FF) - 64",
+        "        y = (w0 & 0x3FF) - 63",
+    ),
+    (
+        "sprite X origin 33",
+        "sprites.py",
+        "        base_x = (w1 & 0x3FF) - 32",
+        "        base_x = (w1 & 0x3FF) - 33",
+    ),
+    (
+        "sprite priority ignored",
+        "sprites.py",
+        "                if not row[target] & 0x0F or value & 0x200:",
+        "                if not row[target] & 0x0F:",
+    ),
+    (
+        "sprites do not set SP8G",
+        "sprites.py",
+        "            buffer[column] = 0x100 | entry.palette | raw | (0x200 if entry.priority else 0)",
+        "            buffer[column] = entry.palette | raw | (0x200 if entry.priority else 0)",
+    ),
+    (
+        "last sprite in the table wins",
+        "sprites.py",
+        "    for entry in reversed(entries):",
+        "    for entry in entries:",
+    ),
+    ("sprite limit 17", "sprites.py", "SPRITE_LIMIT = 16", "SPRITE_LIMIT = 17"),
+    (
+        "collision ignores its enable",
+        "chip.py",
+        "        if self.regs.cr & r.CR_COLLISION_IRQ:\n            self.status |= r.CR_FLAG",
+        "        if True:\n            self.status |= r.CR_FLAG",
+    ),
+    # the DMAs
+    (
+        "VRAM DMA source ignores DCR",
+        "dma.py",
+        "            regs[r.SOUR] = (regs[r.SOUR] + (-1 if dcr & 0x04 else 1)) & 0xFFFF",
+        "            regs[r.SOUR] = (regs[r.SOUR] + 1) & 0xFFFF",
+    ),
+    (
+        "VRAM DMA one word short",
+        "dma.py",
+        "            if regs[r.LENR] == 0xFFFF:",
+        "            if regs[r.LENR] == 0:",
+    ),
+    (
+        "VRAM DMA done flag ignores DCR",
+        "dma.py",
+        "                if dcr & 0x02:\n                    chip.status |= r.DV",
+        "                if True:\n                    chip.status |= r.DV",
+    ),
+    ("SAT DMA done one line early", "dma.py", "SAT_LINES = 3", "SAT_LINES = 2"),
+    (
+        "SAT DMA copies 255 words",
+        "dma.py",
+        "        for i in range(256):\n            address = (source + i) & 0xFFFF",
+        "        for i in range(255):\n            address = (source + i) & 0xFFFF",
+    ),
+    # the PC-FX's additions
+    (
+        "word write is the MSB only",
+        "chip.py",
+        "        self.write(2, value & 0xFF, mclk)\n        self.write(3, (value >> 8) & 0xFF, mclk)",
+        "        self.write(3, (value >> 8) & 0xFF, mclk)",
+    ),
+    (
+        "word write selects with A0",
+        "chip.py",
+        "        if not port & 2:\n            self.write(0, value & 0xFF, mclk)",
+        "        if not port & 1:\n            self.write(0, value & 0xFF, mclk)",
+    ),
+    (
+        "word read of VRR does not advance MARR",
+        "chip.py",
+        "        if self.regs.select == r.VRW:\n            mclk = self._data_access(mclk)\n            self.regs.value[r.MARR] = (self.regs.value[r.MARR] + self.regs.increment) & 0xFFFF\n            self._pending_read = self.regs.value[r.MARR]\n            self._schedule_commit(mclk)\n        return value\n\n    def write16(",
+        "        return value\n\n    def write16(",
+    ),
+    (
+        "word read does not wait for a pending read",
+        "chip.py",
+        "        if self._pending_read is not None:\n            mclk = self._data_access(mclk)  # as `read`: the CPU waits for the word",
+        "        if False:\n            mclk = self._data_access(mclk)",
+    ),
+    (
+        "word status read keeps the flags",
+        "chip.py",
+        "            value = self.status | (r.BSY if self.bsy else 0)\n            self.status &= ~r.IRQ_BITS\n            return value\n        if self._pending_read",
+        "            value = self.status | (r.BSY if self.bsy else 0)\n            return value\n        if self._pending_read",
+    ),
+    (
+        "DISP one dot late",
+        "chip.py",
+        "            for x in range(max(first, 0), end - pad):",
+        "            for x in range(max(first, 0) + 1, end - pad):",
+    ),
+    (
+        "DISP set without raw_pixels",
+        "chip.py",
+        "        if self.raw_pixels:\n            # The DISP pin",
+        "        if True:\n            # The DISP pin",
+    ),
+]
+
+EQUIVALENT: dict[str, str] = {}
+
+
+def run_fault(index: int, fault: tuple[str, str, str, str], timeout: int):
+    name, file, old, new = fault
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as work:
+        work_path = Path(work)
+        ignore = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(
+            ROOT / "src", work_path / "src", ignore=ignore, copy_function=shutil.copyfile
+        )
+        shutil.copytree(
+            ROOT / "tests", work_path / "tests", ignore=ignore, copy_function=shutil.copyfile
+        )
+        shutil.copy(ROOT / "pyproject.toml", work_path / "pyproject.toml")
+        if file:
+            target = work_path / PKG / file
+            text = target.read_text()
+            if text.count(old) != 1:
+                return index, name, f"BAD FAULT: fragment found {text.count(old)} times"
+            target.write_text(text.replace(old, new))
+        command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"]
+        env = {
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PATH": "/usr/bin:/bin",
+            "PYPY_GC_NURSERY": "1M",
+            "PYTHONPATH": str(work_path / "src"),  # the copy, ahead of the installed package
+        }
+        try:
+            result = subprocess.run(
+                command, cwd=work_path, capture_output=True, text=True, timeout=timeout, env=env
+            )
+        except subprocess.TimeoutExpired:
+            return index, name, "caught (timeout)"
+        if result.returncode == 0:
+            return index, name, "MISSED"
+        failed = [line for line in result.stdout.splitlines() if line.startswith("FAILED")]
+        return (
+            index,
+            name,
+            "caught: " + (failed[0][7:90] if failed else result.stdout[-80:].strip()),
+        )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--only", type=int, action="append")
+    parser.add_argument("--timeout", type=int, default=300)
+    args = parser.parse_args()
+    chosen = [(i, f) for i, f in enumerate(FAULTS, 1) if not args.only or i in args.only]
+    # The unfaulted copy must pass, or every "caught" below means nothing.
+    _, _, baseline = run_fault(0, ("baseline", "", "", ""), args.timeout)
+    print(f" 0. baseline (no fault): {baseline}")
+    if baseline != "MISSED":
+        return 2
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = sorted(pool.map(lambda item: run_fault(*item, args.timeout), chosen))
+    caught = missed = equivalent = 0
+    for index, name, verdict in results:
+        if name in EQUIVALENT and verdict == "MISSED":
+            verdict = f"equivalent: {EQUIVALENT[name]}"
+            equivalent += 1
+        elif verdict.startswith("caught"):
+            caught += 1
+        else:
+            missed += 1
+        print(f"{index:2d}. {name}: {verdict}")
+    print(f"caught {caught}/{caught + missed}; equivalent (not counted) {equivalent}")
+    return 0 if missed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

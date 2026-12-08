@@ -31,10 +31,11 @@ While either runs, CPU VRAM accesses wait (BSY).
 
 from __future__ import annotations
 
-from pcengine_python.machine import LINE_CLOCKS
-from pcengine_python.vdc import regs as r
+from huc6270_python import regs as r
 
-SAT_CLOCKS = 3 * LINE_CLOCKS  # [hw: pcetech 5.4] done four lines after the last display line
+# [hw: pcetech 5.4] done four lines after the last display line: three lines of the board's sync
+# generator (`Vdc.line_clocks`) after the vertical blanking begins
+SAT_LINES = 3
 ACCESS_DOTS = (1, 2, 2, 4)  # [mfr: MWR VM] dots per VRAM access by access-width mode
 
 
@@ -60,7 +61,7 @@ class DmaEngine:
     def allowed(self) -> bool:
         """The VRAM is free of display fetches (blanking, or burst mode)."""
         seq = self.chip.seq
-        from pcengine_python.vdc.sequencer import VPhase
+        from huc6270_python.sequencer import VPhase
 
         return self.sat_end is None and (
             self._no_display or seq.vphase != VPhase.VDW or seq.burst_mode
@@ -115,7 +116,7 @@ class DmaEngine:
         for i in range(256):
             address = (source + i) & 0xFFFF
             chip.sat[i] = chip.vram[address] if address < size else 0
-        self.sat_end = now + SAT_CLOCKS
+        self.sat_end = now + SAT_LINES * chip.line_clocks
 
     # -- running ------------------------------------------------------------------------------
 

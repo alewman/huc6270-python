@@ -2,6 +2,7 @@
 # Behaviour informed by MAME's src/devices/video/huc6270.cpp and huc6260.cpp, BSD-3-Clause,
 # copyright Wilbert Pol (notice in NOTICE.md): read, not transcribed. Written for the clean
 # rewrite of 2026-11-19 (docs/restart.md) without the withdrawn module or any GPL source.
+# docs/restart.md here and below is pcengine-python's, where this module was written.
 """The HuC6270's line machine: the horizontal and vertical periods on the board's master clock.
 
 Sources, in the order they decide a question:
@@ -14,12 +15,13 @@ Sources, in the order they decide a question:
 
 **The line** (the board's frame: a line starts when the VCE's horizontal sync falls):
 
-    0 ........ HSYNC_CLOCKS ......... display start .......... display end ........ 1365
+    0 ........ hsync_clocks ......... display start .......... display end .... line_clocks
     |  sync    | HDS+1 characters       | HDW+1 characters       | HDE+1, HSW+1 ...  |
 
 - The VCE drives /HSYN and /VSYN [doc: wiki VDC pinout, "the VDC synchronizes its video output"];
-  the sync is low for the first `HSYNC_CLOCKS` = 237 master clocks of a line [emu: MAME
-  huc6260.cpp "HSync is low for 237 and high for 1128 master cycles"].
+  the sync is low for the first `hsync_clocks` master clocks of a line, and a line lasts
+  `line_clocks`: the board's values, given to `Vdc` (the PC Engine's VCE: 237 and 1365 [emu: MAME
+  huc6260.cpp "HSync is low for 237 and high for 1128 master cycles"]; chip.py's defaults).
 - **Line step**, at the end of the sync (the sync's rising edge) [emu: MAME: the VDC's line
   begins there; mfr: HDS is counted "from the rising edge of a horizontal sync signal"]: the
   vertical period counts one line, the raster counter and the vertical scroll counter count one,
@@ -36,7 +38,7 @@ Sources, in the order they decide a question:
   Burner II at frame 300 against Mesen2 b9fa69d and Beetle PCE b96c11e) gives both referees'
   pictures with the scroll taken 12 or 16 dots early, not 0, 8, 24 or 40: FITTED, emulator tier,
   provisional; the reason offered (the first character's fetch precedes its pixels) is a
-  HYPOTHESIS. The line is drawn at the display start (vdc/chip.py `render_line`).
+  HYPOTHESIS. The line is drawn at the display start (chip.py `render_line`).
 - **Raster compare** as the sync falls, against the counter as the previous line's step left
   it [emu: MAME compares at the falling edge]. The counter is set to $40 at the step of the line
   before the display period [mfr: RCR "set to '64' at the previous scanning line of start timing
@@ -83,11 +85,10 @@ from __future__ import annotations
 import enum
 from typing import TYPE_CHECKING
 
-from pcengine_python.machine import HSYNC_CLOCKS, LINE_CLOCKS
-from pcengine_python.vdc import regs as r
+from huc6270_python import regs as r
 
 if TYPE_CHECKING:
-    from pcengine_python.vdc.chip import Vdc
+    from huc6270_python.chip import Vdc
 
 CHARACTER_DOTS = 8  # [mfr: Fig. 2-2-1] the horizontal fields count characters of 8 dots
 FRONT_PORCH_EXTRA_LINES = 3  # [hw: pcetech 7] the front porch is VCR + 3 lines
@@ -176,7 +177,7 @@ class Sequencer:
             self.schedule(mclk + RASTER_COMPARE_CLOCKS, "raster")
         else:
             chip.raster_test(self._rcr_compared)  # [emu: MAME] as the sync falls
-        step_at = mclk + HSYNC_CLOCKS
+        step_at = mclk + chip.hsync_clocks
         self.schedule(step_at, "step")
         # The vertical blanking of the line after the display period (or the line after a cut).
         if self._vblank_owed or (self.vphase == VPhase.VDW and self.lines_left == 0):
@@ -220,7 +221,7 @@ class Sequencer:
             if self.display_line:
                 chip.fetch_sprites(self.display_count)
         start = now + (chip.regs.hds + 1) * CHARACTER_DOTS * self.divider
-        if start < self.origin + LINE_CLOCKS + HSYNC_CLOCKS:
+        if start < self.origin + chip.line_clocks + chip.hsync_clocks:
             self.schedule(max(now, start - SCROLL_LATCH_DOTS * self.divider), "latch")
             self.schedule(start, "display")
 
@@ -255,6 +256,6 @@ class Sequencer:
         chip = self.chip
         self.active_start = now
         width = (chip.regs.hdw + 1) * CHARACTER_DOTS * self.divider  # [mfr: HDR "N-1"]
-        self.active_end = min(now + width, self.origin + LINE_CLOCKS + HSYNC_CLOCKS)
+        self.active_end = min(now + width, self.origin + chip.line_clocks + chip.hsync_clocks)
         self.cr_cache = chip.regs.cr  # [mfr: CR SB/BB "valid from the next horizontal display"]
         chip.render_line()

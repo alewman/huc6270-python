@@ -1,15 +1,23 @@
 # SPDX-License-Identifier: MIT
 """The HuC6270 VDC as the CPU sees it: the bus port, VRAM access, status, IRQ1.
 
-Milestone 1 scope (docs/handoff-brief.md): timing, status/IRQ and the VRAM port with no
-tiles. Background and DMA are M2, sprites M3. The registers they will use are stored already.
+Milestone 1 scope (pcengine-python's docs/handoff-brief.md, where this chip was first written):
+timing, status/IRQ and the VRAM port with no tiles. Background and DMA are M2, sprites M3.
 
-Instances, not module state: a SuperGrafx has two, a PC-FX may one day pin this package.
+Instances, not module state: a SuperGrafx has two, a PC-FX two more.
 
-Bus ($FF:0000-03FF, 4-byte mirror) [hw: pcetech 5]:
+Bus, 8-bit port mode (the `8/16` pin for 8-bit access; the PC Engine's $FF:0000-03FF, 4-byte
+mirror) [hw: pcetech 5]:
     $0  write: register select (low 5 bits); read: status
     $1  unused, reads 0
     $2  data LSB     $3  data MSB
+
+16-bit port mode (`port_width=16`, the PC-FX's wiring): see `read16` / `write16`.
+
+What the board supplies (construction parameters; see README "What a board supplies"): the line
+geometry of its sync generator, `line_clocks` and `hsync_clocks` (the PC Engine's VCE: 1365 and
+237 master clocks; the PC-FX's HuC6261 has the same values, OBSERVED in MAME by pcfx-python), the
+port width, and whether `pixel_row` carries the DISP pin (`raw_pixels`).
 
 Provisional (U1, tier 5): the VDC's CPU access schedule in active display. Hudson's table and
 MacDonald's give the mode-0 slot order (CPU, BAT, CPU, ?, CPU, CG0, CPU, CG1) but not the
@@ -25,14 +33,27 @@ import random
 from array import array
 from collections.abc import Callable
 
-from pcengine_python.machine import HSYNC_CLOCKS
-from pcengine_python.vdc import regs as r
-from pcengine_python.vdc import sprites
-from pcengine_python.vdc.background import Background
-from pcengine_python.vdc.dma import DmaEngine
-from pcengine_python.vdc.sequencer import Sequencer, VPhase
+from huc6270_python import regs as r
+from huc6270_python import sprites
+from huc6270_python.background import Background
+from huc6270_python.dma import DmaEngine
+from huc6270_python.sequencer import Sequencer, VPhase
 
 VRAM_WORDS = 0x8000  # [hw: pcetech 5] 64 KiB; the upper half of the 128 KiB space mirrors it
+
+# The line geometry of the PC Engine's sync generator, the defaults of `line_clocks` and
+# `hsync_clocks`. They are the board's values, not the chip's (the VCE drives /HSYN and /VSYN
+# [doc: PCEdev wiki, VDC pinout]); the evidence is pcengine-python's machine.py: [emu: MAME
+# huc6260.cpp (BSD-3-Clause, Wilbert Pol) "A full line lasts 1365 master cycles", "HSync is low
+# for 237 and high for 1128 master cycles"; doc: PCEdev wiki "Timing"]. Emulator tier for the
+# sync's width (U19 there). pcfx-python reads the same two values for the HuC6261 (OBSERVED: MAME).
+LINE_CLOCKS = 1365
+HSYNC_CLOCKS = 237
+
+# DISP (pin 27 [doc: PC-FX_Info, HuC6270-Pinout.png]) in a raw pixel (`raw_pixels=True`): set on
+# the dots of the display width of a display line. Bits 7-0 are VD7-VD0 and bit 8 SP8G, as in
+# every row.
+DISP = 0x200
 
 # [hw: pcetech 5.1 register $09] CPU slots within the 8-dot cycle, by VRAM access mode
 # (MWR D1-D0): mode 0 "CPU BAT CPU ??? CPU CG0 CPU CG1", modes 1 and 2 "BAT CPU CG0 CG1" over
@@ -49,7 +70,23 @@ class Vdc:
         power_on: random.Random | None = None,
         vblank_dots: int | None = -16,
         dma_resumes: bool = True,
+        line_clocks: int = LINE_CLOCKS,
+        hsync_clocks: int = HSYNC_CLOCKS,
+        port_width: int = 8,
+        raw_pixels: bool = False,
     ) -> None:
+        if port_width not in (8, 16):
+            raise ValueError(f"port_width is the 8/16 pin: 8 or 16, not {port_width}")
+        # The board's sync generator: master clocks per line, and the width of the horizontal
+        # sync at the start of each line (module constants: the PC Engine's values).
+        self.line_clocks = line_clocks
+        self.hsync_clocks = hsync_clocks
+        # The 8/16 pin [doc: PC-FX_Info, HuC6270-Pinout.png, pin 22]: 8 = byte ports (`read`,
+        # `write`, the PC Engine), 16 = word ports (`read16`, `write16`, the PC-FX).
+        self.port_width = port_width
+        # `pixel_row` with the DISP pin as bit 9 (the PC-FX's HuC6261 is given the pins); False
+        # (the PC Engine) gives the nine bits VD0-VD7 + SP8G alone, as the VCE takes them.
+        self.raw_pixels = raw_pixels
         self.regs = r.VdcRegisters()
         self._hold = hold
         # The board's wait (issue 0004): run the whole machine, line clock included, until this
@@ -72,7 +109,7 @@ class Vdc:
         # loaded from BYR when the display period starts and when BYR is written (either byte),
         # and counts one at every line step, so a write during the display shows as BYR + 1 on
         # the next line (the manual's words); both offsets are taken 16 dots before the display
-        # start (vdc/sequencer.py `SCROLL_LATCH_DOTS`, a closed-box fit).
+        # start (sequencer.py `SCROLL_LATCH_DOTS`, a closed-box fit).
         self._bg_y_counter = 0
         self._bg_x_offset = 0  # the offsets the line being drawn was taken with
         self._bg_y_offset = 0
@@ -216,14 +253,17 @@ class Vdc:
     def render_line(self) -> None:
         """The 9-bit pixels of this line, drawn as the display width begins (M2: background only;
         the sprites are M3). [hw: pcetech 5.2, 6] Backdrop (background colour 0, $000) inside the
-        width if either layer is on, overscan (sprite colour 0, $100) otherwise and outside."""
+        width if either layer is on, overscan (sprite colour 0, $100) otherwise and outside.
+
+        The row is the `line_clocks` master clocks from the end of the horizontal sync, one entry
+        per dot. With `raw_pixels` the dots of the display width also carry DISP (bit 9)."""
         seq = self.seq
-        dots = 1365 // seq.divider
+        dots = self.line_clocks // seq.divider
         row = [0x100] * dots
         self._row = row
         if not seq.display_line:
             return
-        row_start = seq.origin + HSYNC_CLOCKS
+        row_start = seq.origin + self.hsync_clocks
         first = (seq.active_start - row_start) // seq.divider
         width = (seq.active_end - seq.active_start) // seq.divider
         cr = seq.cr_cache
@@ -242,7 +282,7 @@ class Vdc:
             # both layers are off (Space Harrier's last 12 lines); pcetech 5.2 says overscan: C30]
             pixels = [0x000] * width
         # first <= dots: a display start past the row's end is never scheduled (the next line
-        # step restarts the horizontal periods first: vdc/sequencer.py). first < 0: the display
+        # step restarts the horizontal periods first: sequencer.py). first < 0: the display
         # started before the row (a small HDS puts it inside the sync); its columns before the
         # row are drawn into a pad and dropped, so the sprite engine still sees every display
         # column (collision included) and the row keeps its length. [choice: the row is what the
@@ -257,6 +297,12 @@ class Vdc:
             hit = sprites.draw(self._sprite_entries, end - start, work, start)
         if pad:
             row[:] = work[pad:]
+        if self.raw_pixels:
+            # The DISP pin over the display columns the row holds (the pad's are before it).
+            # [HYPOTHESIS: DISP is high exactly over the display width, read from the pin's name
+            # in PC-FX_Info's pinout; no timing diagram of it is known]
+            for x in range(max(first, 0), end - pad):
+                row[x] |= DISP
         if hit is not None and self.regs.cr & r.CR_COLLISION_IRQ:
             # U3/U26, a choice: the flag rises when the beam reaches the pixel (the emulators
             # observed differ: some raise it as the line is drawn)
@@ -344,6 +390,49 @@ class Vdc:
             self.dma.start(mclk)
         elif msb and register == r.SATB:
             self.dma.arm_satb()
+
+    # -- the 16-bit port (the 8/16 pin for 16-bit access: the PC-FX) ---------------------------
+
+    def read16(self, port: int, mclk: int) -> int:
+        """A 16-bit access, `port_width=16`. Two ports, by the chip's A1 (`port & 2`): 0 the status,
+        2 the data word. [doc: PC-FX_Info's HuC6270 pinout: D0-D15, A0-A1, 8/16; T15 "HuC6270":
+        status read at 400h, data (R/W) at 404h, every register "(Half)"; T15: VRR "reads the
+        data from the address in 0x01 then increases it"]
+
+        U21 (HYPOTHESIS, pcfx-python decision 8): a word access acts as the byte pair LSB then
+        MSB at the same time, so a VRR read takes the whole buffer and then (as the MSB read
+        does) advances MARR and asks for the next word; A0 is not decoded; the status reads
+        in bits 7-0 with bits 15-8 zero."""
+        if self.port_width != 16:
+            raise RuntimeError("read16 needs port_width=16 (the 8/16 pin wired for words)")
+        self.catch_up(mclk)
+        if not port & 2:
+            value = self.status | (r.BSY if self.bsy else 0)
+            self.status &= ~r.IRQ_BITS
+            return value
+        if self._pending_read is not None:
+            mclk = self._data_access(mclk)  # as `read`: the CPU waits for the word
+        value = self.regs.read_buffer
+        if self.regs.select == r.VRW:
+            mclk = self._data_access(mclk)
+            self.regs.value[r.MARR] = (self.regs.value[r.MARR] + self.regs.increment) & 0xFFFF
+            self._pending_read = self.regs.value[r.MARR]
+            self._schedule_commit(mclk)
+        return value
+
+    def write16(self, port: int, value: int, mclk: int) -> None:
+        """A 16-bit access, `port_width=16`: port 0 (A1 low) selects the register, port 2 writes the
+        whole register. [doc: T15 "HuC6270": register select (W) at 400h, data at 404h; "0x12 ...
+        Setting this starts the DMA transfer"; VWR "writes the data to the address in 0x00 then
+        increases it"] U21 (HYPOTHESIS, pcfx-python decision 8): the word acts as the byte pair LSB
+        then MSB at the same time; the LSB of a pair never waits, so this is exact to the pair."""
+        if self.port_width != 16:
+            raise RuntimeError("write16 needs port_width=16 (the 8/16 pin wired for words)")
+        if not port & 2:
+            self.write(0, value & 0xFF, mclk)
+            return
+        self.write(2, value & 0xFF, mclk)
+        self.write(3, (value >> 8) & 0xFF, mclk)
 
     # -- VRAM access timing -------------------------------------------------------------------
 

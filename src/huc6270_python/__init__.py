@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: MIT
-"""The HuC6270 VDC package (instances, import-boundary tested).
+"""The Hudson HuC6270 video display controller: a core of its own (instances, no module state).
 
-It imports only `machine` constants from the rest of the board, so it can move to a core of its
-own if PC-FX or a second consumer needs it: broken out, never copied.
+Broken out of pcengine-python's `vdc/` package with its history on 2026-12-07, when a second
+board (pcfx-python, two HuC6270s on the HuC6261) needed it; pinned by pcengine-python (and through
+it the SuperGrafx and CD add-ons) and pcfx-python. What a board supplies is in the README.
 """
 
-from pcengine_python.vdc.chip import Vdc
-from pcengine_python.vdc.regs import VdcRegisters
-from pcengine_python.vdc.sequencer import VPhase
+from huc6270_python.chip import DISP, HSYNC_CLOCKS, LINE_CLOCKS, VRAM_WORDS, Vdc
+from huc6270_python.regs import VdcRegisters
+from huc6270_python.sequencer import VPhase
 
-__all__ = ["VPhase", "Vdc", "VdcRegisters"]
+__all__ = ["DISP", "HSYNC_CLOCKS", "LINE_CLOCKS", "VRAM_WORDS", "VPhase", "Vdc", "VdcRegisters"]

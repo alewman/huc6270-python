@@ -18,7 +18,7 @@ is two bitplanes, picked by the CG bit (SP0/SP1 or SP2/SP3).
 
 The scan runs, and reads the pattern words, at the line step before the line is drawn (the
 blanking in which the manual says the patterns are fetched); how many entries are searched and
-fetched follows the manual's table (2.4.1 (6), in vdc/chip.py `fetch_sprites`). Provisional (U3).
+fetched follows the manual's table (2.4.1 (6), in chip.py `fetch_sprites`). Provisional (U3).
 """
 
 from __future__ import annotations
