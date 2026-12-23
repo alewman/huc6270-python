@@ -10,22 +10,26 @@ evidence is tagged in the modules, and the machines that depend on the core judg
 
 | Check | Command | Count | Measured |
 | --- | --- | --- | --- |
-| Lint | `.venv/bin/ruff check . && .venv/bin/ruff format --check .` (ruff 0.16.8) | clean | `a7170c4`, 2026-12-22 |
-| Unit tests, CPython 3.14.4 | `nice .venv/bin/pytest -q` | 68 passed | `a7170c4`, 2026-12-22 (and 2026-12-08) |
-| Unit tests, PyPy 3.11 (7.3.23) | `PYPY_GC_NURSERY=1M nice .venv-pypy/bin/pytest -q` | 68 passed | `a7170c4`, 2026-12-22 (and 2026-12-08) |
-| Seeded faults | `TMPDIR=<a folder with room> nice .venv/bin/python -I scripts/seeded_faults.py --jobs 2` | **49/49 caught**, no equivalent mutants (62 s) | `a7170c4`, 2026-12-22 (and 2026-12-08) |
-| The whole gate | `TMPDIR=<a folder with room> nice scripts/gate.sh` | all of the above | 2026-12-08; on 2026-12-22 its four parts were run one by one, in a new clone |
+| Lint | `.venv/bin/ruff check . && .venv/bin/ruff format --check .` (ruff 0.16.8) | clean | `ee7c482`, 2026-12-23 |
+| Unit tests, CPython 3.14.4 | `nice .venv/bin/pytest -q` | 88 passed | `ee7c482`, 2026-12-23 |
+| Unit tests, PyPy 3.11 (7.3.20) | `PYPY_GC_NURSERY=1M nice .venv-pypy/bin/pytest -q` | 88 passed | `ee7c482`, 2026-12-23 |
+| Seeded faults | `TMPDIR=<a folder with room> nice .venv/bin/python -I scripts/seeded_faults.py --jobs 1` | **67/67 caught**, no equivalent mutants | `ee7c482`, 2026-12-23 |
+| The whole gate | `TMPDIR=<a folder with room> nice scripts/gate.sh` | all of the above | 2026-12-08; on 2026-12-22 and 2026-12-23 its four parts were run one by one |
+| Whole-machine pictures with the rules of `ee7c482` | pcengine-python's docs/raster-line.md, "What games do with it" | there | 2026-12-23 |
 
-`a7170c4` is the head of `main`, so every row is measured on the current code.
+`ee7c482` is the last commit that changed the code. Before it, at `a7170c4`: 68 tests on both
+interpreters and 49 of 49 faults (2026-12-08 and 2026-12-22).
 
 The tests: `test_port.py` (18, moved from pcengine-python: the bus port, the VRAM port, the read
-buffer, the slot wait), `test_timing.py` (16: the frame, the vertical blanking flag and its
-position, the raster compare, the periods, the display start and width, burst mode, the cropped
-row), `test_pictures.py` (16: background, BXR/BYR, layer enables, sprite priority, order,
+buffer, the slot wait), `test_timing.py` (28: the frame, the vertical blanking flag and its
+position, the raster compare and its place, the periods, the display start and width, burst mode,
+the cropped row), `test_pictures.py` (24: background, BXR/BYR and the scroll's place, layer
+enables, sprite priority, order,
 collision and overflow, both DMAs, the CPU slot), `test_board_options.py` (18: the line geometry
 parameters, the 16-bit port with the word/byte-pair property, raw pixels, `vram_words`). Their
-expected values come from Hudson's manual and MacDonald's pcetech (DOC), as each module cites;
-none comes from a capture of a chip.
+expected values come from Hudson's manual and MacDonald's pcetech (DOC), as each module cites; the
+places of the compare and the scroll come from two emulators run as closed boxes (OBSERVED). None
+comes from a capture of a chip.
 
 The README's example (a word written to video memory through the port) was extracted and run on
 2026-12-22 at `a7170c4`.
@@ -47,6 +51,10 @@ from above $8000) and three faults. The default (0x8000) leaves every PC Engine 
   `a7170c4`'s `vram_words`. Neither huc6270-rust nor huc6270-rust-fast has the parameter (no
   such name in their `src/`, 2026-12-22). The PC Engine machines use the default and are not
   affected; a Rust PC-FX would need the carry first.
+- **Waiting to travel since 2026-12-23:** `ee7c482` (the raster compare and the scroll's place),
+  which changes what every machine does. Only pcengine-python was run with it. supergrafx-python,
+  pcenginecd-python and pcfx-python still pin `a7170c4` and need their own gates with it; the list
+  for the Rust versions is in pcengine-python's docs/raster-line.md.
 
 There is no upstream core.
 
@@ -60,6 +68,12 @@ There is no upstream core.
 
 - U21 (the PC-FX's 16-bit port and its `8/16` pin level), DISP's exact timing: HYPOTHESIS until a
   PC-FX measurement or a document shows them.
+- The compare's 15 dots and the scroll's 34 are one emulator's numbers. The other one has 4 and 21
+  to 24. A timed palette write after a raster interrupt, photographed on a console, would settle it.
+- Both emulators tie the vertical blanking flag to the display start, so it moves with HDS; here it
+  hangs from the line step (`vblank_dots`). The photographs have one HDS only and cannot say.
+- Lines whose programmed characters fall far short of the board's line: both emulators run lines
+  of the programmed length; here every line restarts at the sync.
 - The rules carried from pcengine-python keep their own open items (U1 slot phase, U3 the line
   drawn at the display start, U19 the vertical blanking's place, C7, C30): see the modules.
 - No continuous integration is set up in this repository; the gate is run by hand.
