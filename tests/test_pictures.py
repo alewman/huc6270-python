@@ -8,7 +8,7 @@ rules through the board's picture; these check the chip's own row (VD0-VD7 + SP8
 
 from raster import Raster, reg, standard_display
 
-from huc6270_python import LINE_CLOCKS, Vdc
+from huc6270_python import HSYNC_CLOCKS, LINE_CLOCKS, Vdc
 from huc6270_python import regs as r
 
 FIRST_DOT = 24  # (HDS 2 + 1) * 8 dots after the sync ends
@@ -194,13 +194,128 @@ def test_vram_to_vram_dma_without_its_done_enable_sets_no_flag():
 
 
 def test_a_byr_write_during_the_display_shows_as_byr_plus_one_on_the_next_line():
-    """[mfr: BYR] the vertical counter is reloaded by the write and counts at the next line step."""
+    """[mfr: BYR "valid with the next scanning line (BYR+1)"]"""
     vdc, raster = make()
     raster.run_to((263 + FIRST_LINE + 26) * LINE_CLOCKS + 600)  # inside display line 26
     reg(vdc, r.BYR, 4, raster.mclk)
     assert row(raster, FIRST_LINE + 27)[FIRST_DOT : FIRST_DOT + 8] == [
         0x30 | (c + 5) & 15 for c in COLOURS
     ]
+
+
+def scroll_place(hds=2, divider=4):
+    """Clocks from the sync's fall to the moment a line's scroll is taken."""
+    return HSYNC_CLOCKS + ((hds + 1) * 8 - 34) * divider
+
+
+def tile_line(line):
+    """The line of the first tile that a row shows (None for the blank tile)."""
+    first = line[FIRST_DOT]
+    return None if first == 0x000 else (first - 1) & 15
+
+
+def test_the_two_bytes_of_byr_around_the_line_step_still_show_byr_plus_one():
+    """Pac-Land and Power League II write the low byte before the end of the sync and the high byte
+    after it. The scroll of that line is taken before both here, so the next line shows BYR + 1;
+    the high byte must not take the + 1 away (pcengine-python docs/raster-line.md)."""
+    vdc, raster = make()
+    start = (263 + FIRST_LINE + 26) * LINE_CLOCKS
+    vdc.write(0, r.BYR, 0)
+    raster.run_to(start + HSYNC_CLOCKS - 8)
+    vdc.write(2, 4, raster.mclk)
+    raster.run_to(start + HSYNC_CLOCKS + 16)
+    vdc.write(3, 0, raster.mclk)
+    assert tile_line(row(raster, FIRST_LINE + 27)) == 5
+
+
+def test_every_moment_of_a_byr_write_shows_byr_plus_one_and_one_place_divides_the_lines():
+    """OBSERVED on both detectors: no phase of the line shows BYR without its + 1."""
+    for at in (*range(0, LINE_CLOCKS, 91), scroll_place() - 1, scroll_place(), scroll_place() + 1):
+        vdc, raster = make()
+        start = (263 + FIRST_LINE + 26) * LINE_CLOCKS
+        raster.run_to(start + at)
+        reg(vdc, r.BYR, 2, raster.mclk)
+        # the write is served after the events of its own clock
+        changed = 26 if at < scroll_place() else 27
+        assert tile_line(row(raster, FIRST_LINE + changed)) == 3, at
+        assert tile_line(row(raster, FIRST_LINE + changed + 1)) == 4, at
+
+
+def test_a_half_written_byr_across_the_scrolls_place_shows_its_low_byte_first():
+    """The low byte alone is a write: the line takes it with the old high byte."""
+    vdc, raster = make()
+    reg(vdc, r.BYR, 0x100)
+    start = (263 + FIRST_LINE + 26) * LINE_CLOCKS
+    raster.run_to(start + scroll_place() - 20)
+    vdc.write(0, r.BYR, raster.mclk)
+    vdc.write(2, 2, raster.mclk)
+    raster.run_to(start + scroll_place() + 20)
+    vdc.write(3, 0, raster.mclk)
+    raster.run_to(start + LINE_CLOCKS - 100)
+    assert vdc._bg_y_offset == 0x103
+    raster.run_to(start + 2 * LINE_CLOCKS - 100)
+    assert vdc._bg_y_offset == 0x003
+
+
+def test_byr_written_before_the_display_shows_itself_on_the_first_line():
+    """The + 1 is for a write during the display; the first line starts at BYR [mfr], also when the
+    write lands on that very line, before its scroll is taken."""
+    for at in (-5 * LINE_CLOCKS, scroll_place() - 4):
+        vdc, raster = make()
+        raster.run_to((263 + FIRST_LINE) * LINE_CLOCKS + at)
+        reg(vdc, r.BYR, 2, raster.mclk)
+        assert tile_line(row(raster, FIRST_LINE)) == 2
+        assert tile_line(row(raster, FIRST_LINE + 1)) == 3
+
+
+def test_the_first_line_starts_at_byr_whether_its_scroll_comes_before_or_after_the_step():
+    """HDS 2 puts the scroll's place before the end of the sync, HDS 5 after it."""
+    for hds in (2, 5):
+        vdc, raster = make()
+        reg(vdc, r.HSR, hds << 8 | 2)
+        reg(vdc, r.BYR, 2)
+        raster.run_to((263 + FIRST_LINE) * LINE_CLOCKS + 700)
+        assert vdc._bg_y_offset == 2
+        raster.advance(LINE_CLOCKS)
+        assert vdc._bg_y_offset == 3
+
+
+def test_bxr_and_the_layer_bits_are_taken_with_the_scroll():
+    """OBSERVED: one place for BYR, BXR and CR's layer bits."""
+    for early, changed in ((4, 26), (-4, 27)):
+        for register, value in ((r.BXR, 8), (r.CR, 0x0040)):
+            vdc, raster = make()
+            for i in range(32 * 32):
+                vdc.vram[i] = 0x3000 | 0x100 if i % 32 == 0 else BLANK_TILE
+            raster.run_to((263 + FIRST_LINE + 26) * LINE_CLOCKS + scroll_place() - early)
+            reg(vdc, register, value, raster.mclk)
+            assert tile_line(row(raster, FIRST_LINE + changed - 1)) is not None
+            assert tile_line(row(raster, FIRST_LINE + changed)) is None
+
+
+def test_the_scrolls_place_follows_hds_in_dots():
+    for hds, divider in ((5, 4), (5, 3), (0x0B, 2)):
+        for early, seen in ((1, True), (-1, False)):
+            vdc = Vdc()
+            standard_display(vdc)
+            reg(vdc, r.HSR, hds << 8 | 2)
+            raster = Raster(vdc, divider=divider)
+            start = (263 + FIRST_LINE + 26) * LINE_CLOCKS
+            raster.run_to(start + scroll_place(hds, divider) - early)
+            reg(vdc, r.BXR, 77, raster.mclk)
+            raster.run_to(start + LINE_CLOCKS - 100)
+            assert (vdc._bg_x_offset == 77) is seen
+
+
+def test_a_display_that_never_starts_still_counts_its_lines():
+    """A choice: the scroll is taken once a line even when HDS puts the display past the line."""
+    vdc, raster = make()
+    raster.run_to((263 + FIRST_LINE + 5) * LINE_CLOCKS - 300)
+    reg(vdc, r.HSR, 0x7F02, raster.mclk)
+    raster.run_to((263 + FIRST_LINE + 8) * LINE_CLOCKS - 300)
+    reg(vdc, r.HSR, 0x0202, raster.mclk)
+    assert tile_line(row(raster, FIRST_LINE + 32)) is None  # past the tile
+    assert vdc._bg_y_offset == 33
 
 
 def test_the_collision_flag_waits_for_the_beam_and_its_enable():

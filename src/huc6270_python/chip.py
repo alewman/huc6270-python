@@ -114,14 +114,10 @@ class Vdc:
         self.seq = Sequencer(self, vblank_dots)
         self.dma = DmaEngine(self, resume=dma_resumes)
         self._background = Background()
-        # The background's scroll [mfr: BXR, BYR; emu: MAME huc6270.cpp]: the vertical counter is
-        # loaded from BYR when the display period starts and when BYR is written (either byte),
-        # and counts one at every line step, so a write during the display shows as BYR + 1 on
-        # the next line (the manual's words); both offsets are taken 16 dots before the display
-        # start (sequencer.py `SCROLL_LATCH_DOTS`, a closed-box fit).
-        self._bg_y_counter = 0
+        # The background's scroll [mfr: BXR, BYR], taken once a line (`latch_scroll`).
         self._bg_x_offset = 0  # the offsets the line being drawn was taken with
-        self._bg_y_offset = 0
+        self._bg_y_offset = 0  # also the vertical scroll counter: it counts where it is taken
+        self._byr_written = False  # since the scroll was last taken
         self._mwr_cache = 0  # MWR bits 6-0 as the last vertical blanking took them
         self._row: list[int] | None = None
         self._sprite_entries: list[sprites.Entry] = []
@@ -192,21 +188,27 @@ class Vdc:
             self.status |= r.RR
 
     def line_begins(self) -> None:
-        """The line step (the end of the horizontal sync): the vertical scroll counts a line."""
+        """The line step (the end of the horizontal sync)."""
         self._row = None  # the last line's row has been taken; this line's is drawn anew
-        self._bg_y_counter = (self._bg_y_counter + 1) & 0x1FF
 
     def display_period_starts(self) -> None:
-        """The first line of the display period: the vertical scroll starts again at BYR."""
-        self._bg_y_counter = self.regs.value[r.BYR] & 0x1FF
         self.display_started()
 
-    def latch_scroll(self) -> None:
-        """Shortly before the display start: the offsets this line is drawn with [mfr: BXR "valid
-        with the next scanning line"; BYR as counted]. BXR has 10 bits and BYR 9 [mfr: register
+    def latch_scroll(self, first_line: bool) -> None:
+        """Once a line, before the display start (sequencer.py `SCROLL_LATCH_DOTS`): the offsets
+        this line is drawn with. Across: BXR [mfr: "valid with the next scanning line"]. Down: BYR
+        on the display's first line; BYR + 1 after a write to either of its bytes [mfr: "valid
+        with the next scanning line (BYR+1)"]; else one more than the last line. The count and the
+        taking are one event, so no write can fall between them and lose its + 1 (OBSERVED on two
+        detectors: pcengine-python docs/raster-line.md). BXR has 10 bits and BYR 9 [mfr: register
         figures]."""
+        byr = self.regs.value[r.BYR]
         self._bg_x_offset = self.regs.value[r.BXR] & 0x3FF
-        self._bg_y_offset = self._bg_y_counter
+        if first_line:
+            self._bg_y_offset = byr & 0x1FF
+        else:
+            self._bg_y_offset = ((byr if self._byr_written else self._bg_y_offset) + 1) & 0x1FF
+        self._byr_written = False
 
     def vblank_begins(self) -> None:
         """The vertical blanking period begins: the VD flag, the MWR fields that change only now
@@ -389,8 +391,7 @@ class Vdc:
             return
         regs.set_byte(register, value, msb)
         if register == r.BYR:
-            # [emu: MAME huc6270.cpp] either byte reloads the vertical scroll counter
-            self._bg_y_counter = regs.value[r.BYR] & 0x1FF
+            self._byr_written = True  # either byte: the next line takes BYR + 1
         elif msb and register == r.MARR:
             mclk = self._data_access(mclk)
             self._pending_read = regs.value[r.MARR]

@@ -64,9 +64,99 @@ def test_raster_compare_counts_from_40_at_the_first_display_line(offset):
     raster.run_frames(1)
     vdc.status = 0
     when = raster.step_until(lambda: vdc.status & r.RR)
+    # The flag for line 25 rises as the display width of line 24 ends: 68 clocks before the sync
+    # that begins line 25 (pcengine-python docs/raster-line.md).
     line, at = raster.line_and_offset(when)
-    assert line == 25 + offset
-    assert at < 237  # [emu: MAME] as the horizontal sync falls
+    assert line == 25 + offset - 1
+    assert abs(at - DISPLAY_END + 15 * 4) <= 4
+
+
+DISPLAY_END = HSYNC_CLOCKS + (3 + 32) * 8 * 4  # HDS 2, HDW $1F at 4 clocks a dot
+
+
+def flag_at(hsr, hdr, divider, cr=0x00C4, rcr=0x50):
+    """Clocks from the start of a line to the raster flag, for the line it is raised in."""
+    vdc = Vdc()
+    standard_display(vdc, cr=cr)
+    reg(vdc, r.HSR, hsr)
+    reg(vdc, r.HDR, hdr)
+    reg(vdc, r.RCR, rcr)
+    raster = Raster(vdc, divider=divider)
+    raster.run_frames(1)
+    vdc.status = 0
+    return raster.line_and_offset(raster.step_until(lambda: vdc.status & r.RR, step=1))
+
+
+@pytest.mark.parametrize(
+    ("hsr", "hdr", "divider"),
+    [
+        (0x0202, 0x041F, 4),
+        (0x0502, 0x041F, 4),  # HDS moves the display, and the flag with it
+        (0x0206, 0x141F, 4),  # HSW and HDE do not
+        (0x0202, 0x0C17, 4),
+        (0x0502, 0x0427, 3),
+        (0x0B02, 0x043F, 2),
+    ],
+)
+def test_the_raster_flag_rises_15_dots_before_the_display_width_ends(hsr, hdr, divider):
+    """OBSERVED, pcengine-python docs/raster-line.md: tied to the display's end, in dots."""
+    end = HSYNC_CLOCKS + ((hsr >> 8) + 1 + (hdr & 0x7F) + 1) * 8 * divider
+    line, at = divmod(end - 15 * divider, LINE_CLOCKS)  # a wide line's end can pass the next sync
+    assert flag_at(hsr, hdr, divider) == (25 + 0x10 - 1 + line, at)
+
+
+def test_the_raster_flag_has_the_same_place_in_blanking_and_in_burst_mode():
+    at = DISPLAY_END - 15 * 4
+    assert flag_at(0x0202, 0x041F, 4, rcr=0x40 + 0xE8) == (25 + 0xE8 - 1, at)
+    assert flag_at(0x0202, 0x041F, 4, cr=0x0004) == (25 + 0x10 - 1, at)
+
+
+@pytest.mark.parametrize(("hsr", "hdr"), [(0x0202, 0x042F), (0x7F02, 0x041F)])
+def test_a_display_that_runs_past_the_next_step_or_never_starts_is_compared_by_that_step(hsr, hdr):
+    """A choice: one compare a line, whatever the horizontal registers hold."""
+    line, at = flag_at(hsr, hdr, 4)
+    assert (line, at) == (25 + 0x10, HSYNC_CLOCKS)
+
+
+def test_an_rcr_write_is_compared_only_if_it_lands_before_the_flags_place():
+    for early, seen in ((8, True), (-8, False)):
+        vdc, raster = make(cr=0x00C4)
+        reg(vdc, r.RCR, 0x3FF)
+        raster.run_to((263 + 60) * LINE_CLOCKS + DISPLAY_END - 15 * 4 - early)
+        vdc.read(0, raster.mclk)
+        reg(vdc, r.RCR, 0x40 + 61 - 25, raster.mclk)
+        raster.advance(LINE_CLOCKS * 3)
+        assert bool(vdc.status & r.RR) is seen
+
+
+def test_a_read_between_the_raster_and_the_blanking_flag_takes_the_first_alone():
+    """Gradius (PC Engine Mini): RCR names the line on which the vertical blanking begins, and the
+    handler reads the status about 176 clocks after the raster flag. The read must leave the
+    blanking flag for a second interrupt."""
+    vdc, raster = make()
+    reg(vdc, r.RCR, 0x40 + 0xE0)
+    raster.run_frames(1)
+    vdc.status = 0
+    raster.step_until(lambda: vdc.irq1, step=1)
+    raster.advance(176)
+    assert vdc.read(0, raster.mclk) & r.IRQ_BITS == r.RR
+    raster.advance(200)
+    assert vdc.read(0, raster.mclk) & r.IRQ_BITS == r.VD
+
+
+def test_a_flag_is_never_lost_to_a_read_near_it():
+    """OBSERVED at every CPU phase on two detectors: a read returns the flag, or leaves it."""
+    place = 24 * LINE_CLOCKS + 263 * LINE_CLOCKS + DISPLAY_END - 15 * 4
+    for offset in range(-3, 4):
+        vdc, raster = make(cr=0x00C4)
+        reg(vdc, r.RCR, 0x40)
+        raster.run_to(place - 100)
+        vdc.read(0, raster.mclk)
+        raster.run_to(place + offset)
+        first = vdc.read(0, raster.mclk) & r.RR
+        raster.advance(20)
+        assert bool(first) is (offset >= 0)
+        assert bool(vdc.read(0, raster.mclk) & r.RR) is (offset < 0)
 
 
 def test_raster_compare_needs_its_enable_bit():
@@ -90,7 +180,8 @@ def test_raster_146_interrupts_at_line_24_of_the_next_frame():
     vdc.status = 0
     when = raster.step_until(lambda: vdc.status & r.RR)
     absolute, at = divmod(when, LINE_CLOCKS)
-    assert absolute - 263 * 2 == 24 and at < 237
+    # for line 24: as the display width of line 23 ends
+    assert absolute - 263 * 2 == 23 and abs(at - DISPLAY_END + 15 * 4) <= 4
 
 
 def test_the_vertical_periods_follow_the_registers():
