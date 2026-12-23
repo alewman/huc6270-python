@@ -28,23 +28,45 @@ def test_vblank_flag_rises_on_the_first_line_after_the_display():
     when = raster.step_until(lambda: vdc.status & r.VD)
     line, offset = raster.line_and_offset(when)
     assert line == 25 + 0xDF + 1
-    assert abs(offset - (237 - 16 * 4)) <= 4  # U19: 16 dots before the sync ends (FITTED)
+    assert abs(offset - (237 + (24 - 24) * 4)) <= 4  # U19: 24 dots before the display start
 
 
-def test_vblank_dots_none_puts_the_flag_at_the_display_start():
-    vdc, raster = make(vblank_dots=None)
+def vblank_at(hds, divider=4, **options):
+    """(line, clocks from the sync's fall) of the vertical blanking flag."""
+    vdc = Vdc(**options)
+    standard_display(vdc, cr=0x00C8)
+    reg(vdc, r.HSR, hds << 8 | 2)
+    raster = Raster(vdc, divider=divider)
     raster.run_frames(1)
     vdc.status = 0
-    when = raster.step_until(lambda: vdc.status & r.VD)
-    assert abs(raster.line_and_offset(when)[1] - (237 + 3 * 8 * 4)) <= 4
+    return raster.line_and_offset(raster.step_until(lambda: vdc.status & r.VD, step=1))
 
 
-def test_a_negative_vblank_position_is_exact_to_the_clock():
-    vdc, raster = make(vblank_dots=-8)
-    raster.run_frames(1)
+@pytest.mark.parametrize("divider", [4, 3, 2])
+@pytest.mark.parametrize("hds", [0, 1, 2, 5, 11])
+def test_the_blanking_flag_rises_24_dots_before_the_display_start(hds, divider):
+    """What it hangs from is OBSERVED on two detectors; the 24 is FITTED to Covell's photographs,
+    which have HDS 0 at divider 4: 173 clocks after the sync falls (pcengine-python
+    docs/raster-line.md)."""
+    at = HSYNC_CLOCKS + ((hds + 1) * 8 - 24) * divider
+    assert vblank_at(hds, divider) == (25 + 0xDF + 1, at)
+    if (hds, divider) == (0, 4):
+        assert at == 173
+
+
+def test_vblank_lead_counts_dots_back_from_the_display_start():
+    for lead in (0, 1, 26):
+        assert vblank_at(2, vblank_lead=lead) == (249, HSYNC_CLOCKS + (24 - lead) * 4)
+
+
+def test_a_display_that_never_starts_still_has_its_blanking_on_its_line():
+    """A choice, as for the scroll: at the line step."""
+    vdc, raster = make()
+    raster.run_to((263 + 249) * LINE_CLOCKS - 300)
     vdc.status = 0
+    reg(vdc, r.HSR, 0x7F02, raster.mclk)
     when = raster.step_until(lambda: vdc.status & r.VD, step=1)
-    assert raster.line_and_offset(when)[1] == 237 - 8 * 4
+    assert when == (263 + 249) * LINE_CLOCKS + HSYNC_CLOCKS
 
 
 def test_vblank_flag_needs_its_enable_bit_and_the_status_read_clears_it():

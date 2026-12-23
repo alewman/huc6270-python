@@ -20,3 +20,16 @@
   FITTED: pcengine-python docs/raster-line.md. 20 tests, 18 faults (67). Interface:
   `sequencer.RASTER_COMPARE_CLOCKS` is gone, `RASTER_COMPARE_DOTS` is new, `Vdc.latch_scroll`
   takes `first_line`; `Vdc._bg_y_counter` is gone from saved states.
+- **The vertical blanking flag hangs from the display start** (2026-12-23, behaviour): it rises 24
+  dots before the display start that the line's own HDS gives (it was: 16 dots before the line step,
+  whatever HDS held). With HDS 0, the setting of the photographs it was fitted to, nothing moves; with
+  HDS 2 it comes 16 dots later. OBSERVED on two detectors at three dot clocks; the 24 is FITTED:
+  pcengine-python docs/raster-line.md. 15 more tests, 4 more faults (71). Interface: the parameter
+  `vblank_dots` is now `vblank_lead` (dots before the display start; 0 is what `None` was).
+- **The first display line's scroll with HDS 39 or more at 5 MHz** (2026-12-23, behaviour; found
+  by review): its taking point is past the next line's sync, and the display started at BYR + 1.
+  It starts at BYR at every HDS now. No known game sets it. `Sequencer._stepped` is gone; a scroll
+  taken before the line step is the event "early latch". One test, one fault (72).
+- **Saved states:** since `a7170c4` the chip's saved fields are `_bg_y_counter`, `_rcr_compared` and
+  `vblank_dots` out, `_byr_written`, `_compare_owed` and `vblank_lead` in, and the events "latch" and
+  "early latch". A machine that saves the chip must raise its own format number.

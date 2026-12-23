@@ -71,7 +71,7 @@ class Vdc:
         hold: Callable[[int], None] = lambda clocks: None,
         serve: Callable[[Vdc], int] | None = None,
         power_on: random.Random | None = None,
-        vblank_dots: int | None = -16,
+        vblank_lead: int = 24,
         dma_resumes: bool = True,
         line_clocks: int = LINE_CLOCKS,
         hsync_clocks: int = HSYNC_CLOCKS,
@@ -111,7 +111,7 @@ class Vdc:
             self.sat = array("H", (power_on.getrandbits(16) for _ in range(256)))
         self.status = 0
         self.now = 0  # master-clock time of the sequencer event being handled
-        self.seq = Sequencer(self, vblank_dots)
+        self.seq = Sequencer(self, vblank_lead)
         self.dma = DmaEngine(self, resume=dma_resumes)
         self._background = Background()
         # The background's scroll [mfr: BXR, BYR], taken once a line (`latch_scroll`).

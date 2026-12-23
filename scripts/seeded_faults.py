@@ -141,26 +141,33 @@ FAULTS = [
     (
         "the scroll never taken before the line step",
         "sequencer.py",
-        "            self.schedule(max(mclk, start",
-        "            self.schedule(max(step_at, start",
+        "latch_at = max(mclk, start",
+        "latch_at = max(step_at, start",
     ),
     (
         "no scroll taken on a line whose display never starts",
         "sequencer.py",
-        '            self.schedule(step_at, "latch")',
-        "            pass",
+        "        self.schedule(latch_at, ",
+        "        if starts:\n            self.schedule(latch_at, ",
     ),
     (
         "the first display line not seen before the step",
         "sequencer.py",
-        "        return self.vphase == VPhase.VDS and self.lines_left <= 0",
-        "        return False",
+        "self._latch(self.vphase == VPhase.VDS and self.lines_left <= 0)",
+        "self._latch(False)",
     ),
     (
         "the first display line not seen after the step",
         "sequencer.py",
-        "            return self.vphase == VPhase.VDW and self.display_count == 0",
-        "            return False",
+        "self._latch(self.vphase == VPhase.VDW and self.display_count == 0)",
+        "self._latch(False)",
+    ),
+    (
+        "a scroll taken past the next sync asks about the next line",
+        "sequencer.py",
+        "self._latch(self.vphase == VPhase.VDW and self.display_count == 0)",
+        "self._latch(self.vphase == (VPhase.VDS if when < self.origin + chip.hsync_clocks else VPhase.VDW)"
+        " and (self.lines_left <= 0 if when < self.origin + chip.hsync_clocks else self.display_count == 0))",
     ),
     (
         "the raster compare one dot late",
@@ -189,8 +196,8 @@ FAULTS = [
     (
         "the raster compare as the sync falls",
         "sequencer.py",
-        "        self._stepped = False\n",
-        "        self._stepped = False\n        if self._compare_owed:\n            self._drop('raster')\n            self._compare()\n",
+        "        self._vsync_this_line = False\n        step_at",
+        "        self._vsync_this_line = False\n        if self._compare_owed:\n            self._drop('raster')\n            self._compare()\n        step_at",
     ),
     (
         "no raster compare on a line whose display never starts",
@@ -265,10 +272,34 @@ FAULTS = [
         "        if True:\n            self.status |= r.VD",
     ),
     (
-        "vblank_dots taken as characters",
+        "vblank_lead taken as clocks",
         "sequencer.py",
-        "                when = step_at + self.vblank_dots * divider",
-        "                when = step_at + self.vblank_dots * 8 * divider",
+        "start - self.vblank_lead * divider",
+        "start - self.vblank_lead",
+    ),
+    (
+        "vblank_lead in clocks of the 5 MHz dot",
+        "sequencer.py",
+        "start - self.vblank_lead * divider",
+        "start - self.vblank_lead * 4",
+    ),
+    (
+        "the blanking flag one dot late",
+        "chip.py",
+        "vblank_lead: int = 24",
+        "vblank_lead: int = 23",
+    ),
+    (
+        "the blanking flag tied to the sync, not to HDS",
+        "sequencer.py",
+        "start - self.vblank_lead * divider",
+        "step_at - 16 * divider",
+    ),
+    (
+        "the blanking flag of a display that never starts lands lines later",
+        "sequencer.py",
+        "            when = max(mclk, start - self.vblank_lead * divider) if starts else step_at",
+        "            when = max(mclk, start - self.vblank_lead * divider)",
     ),
     (
         "a cut display period has no vertical blanking",

@@ -11,7 +11,7 @@ Sources, in the order they decide a question:
     [hw]  Charles MacDonald, pcetech.txt sections 5.1, 5.4 and 7 (tested on hardware).
     [emu] MAME huc6270.cpp / huc6260.cpp (BSD-3-Clause): an emulator, used where the two
           documents say nothing, and named where it is used.
-    [fit] Covell's CPU-test photographs (tier 1) through `vblank_dots`.
+    [fit] Covell's CPU-test photographs (tier 1) through `vblank_lead`.
 
 **The line** (the board's frame: a line starts when the VCE's horizontal sync falls):
 
@@ -60,13 +60,14 @@ field is read when its period begins [mfr: VPR "at the beginning of each period"
 beginning of a vertical display period", VCR "at the beginning of a vertical front porch"].
 
 - **Vertical blanking** begins on the first line after the display period [hw: pcetech 5, status
-  bit 5]. Its time inside that line is `vblank_dots` dots after the line step, -16 by default
-  (before it: FITTED to Covell's photographs, tier 1, U19: the place the earlier default of -8 held
-  against the photographs before the display moved 8 dots nearer the sync; -18 fits them best,
-  docs/restart.md), or the display start of that
-  line with `vblank_dots=None` [emu: MAME's comment "VBlank IRQ happens at the beginning of HDW
-  period after VDW ends"]. Then: the VD flag, the VRAM -> SAT transfer [mfr: "at the beginning of
-  a vertical blanking period"] and the MWR fields that change only then [mfr: MWR VM/SM/SCREEN].
+  bit 5], `vblank_lead` dots before the display start that this line's HDS gives (24 by default;
+  0 is the display start itself [emu: MAME's comment "VBlank IRQ happens at the beginning of HDW
+  period after VDW ends"]). That it hangs from the display start and not from the sync, in dots at
+  every dot clock: OBSERVED on two detectors (pcengine-python docs/raster-line.md). The 24: FITTED
+  to Covell's photographs (tier 1, U19), all of them with HDS 0 at 5 MHz; 26 fits them best. A
+  display that would start past the next line step has it at this step (a choice). Then: the VD
+  flag, the VRAM -> SAT transfer [mfr: "at the beginning of a vertical blanking period"] and the
+  MWR fields that change only then [mfr: MWR VM/SM/SCREEN].
 - A display period that the VCE's vertical sync cuts short has its vertical blanking on the next
   line [hw: pcetech 5: with more than 261 display lines "the interrupt will always occur on line
   261", the line after the sync begins on line 260].
@@ -108,9 +109,9 @@ class VPhase(enum.IntEnum):
 
 
 class Sequencer:
-    def __init__(self, chip: Vdc, vblank_dots: int | None = -16) -> None:
+    def __init__(self, chip: Vdc, vblank_lead: int = 24) -> None:
         self.chip = chip
-        self.vblank_dots = vblank_dots
+        self.vblank_lead = vblank_lead  # dots from the vertical blanking flag to the display start
         self.divider = 4  # master clocks per dot on this line (the VCE's, read at the line start)
         self.origin = 0  # master-clock time at which this line's sync fell
         self.vphase = VPhase.VSW
@@ -118,7 +119,6 @@ class Sequencer:
         self._vsync_this_line = False  # the period began at this line's start: its step counts it
         self.rcr_count = 0x3FF  # raster counter - $40; out of range until the first display period
         self._compare_owed = False  # this line's raster compare has not been made yet
-        self._stepped = True  # this line's step has been taken (False from the sync's fall to it)
         self.display_count = -1  # display lines begun in this display period, less one
         self.burst_mode = False
         self.cr_cache = 0  # CR as this line took it, with the scroll
@@ -151,9 +151,14 @@ class Sequencer:
             chip.now = when
             if name == "step":
                 self._step(when)
+            elif name == "early latch":
+                # Before the line's step, which will enter the display period (a vertical sync on
+                # this line has already left VDS by then).
+                self._latch(self.vphase == VPhase.VDS and self.lines_left <= 0)
             elif name == "latch":
-                self.cr_cache = chip.regs.cr  # [mfr: CR SB/BB "valid from the next horizontal ..."]
-                chip.latch_scroll(self._first_display_line())
+                # After it. With HDS near the line's length this is past the next line's sync, and
+                # still before the next step, so it is this line that is asked about.
+                self._latch(self.vphase == VPhase.VDW and self.display_count == 0)
             elif name == "display":
                 self._display_start(when)
             elif name == "raster":
@@ -172,24 +177,19 @@ class Sequencer:
         self.origin = mclk
         self.divider = divider
         self._vsync_this_line = False
-        self._stepped = False
         step_at = mclk + chip.hsync_clocks
         self.schedule(step_at, "step")
         # The scroll, once a line. It can come before the step, so it is placed here, with the HDS
         # of this moment; a display that would start past the next step has it at this step.
         start = step_at + (chip.regs.hds + 1) * CHARACTER_DOTS * divider
-        if start < step_at + chip.line_clocks:
-            self.schedule(max(mclk, start - SCROLL_LATCH_DOTS * divider), "latch")
-        else:
-            self.schedule(step_at, "latch")
+        starts = start < step_at + chip.line_clocks
+        latch_at = max(mclk, start - SCROLL_LATCH_DOTS * divider) if starts else step_at
+        self.schedule(latch_at, "latch" if latch_at >= step_at else "early latch")
         # The vertical blanking of the line after the display period (or the line after a cut).
         if self._vblank_owed or (self.vphase == VPhase.VDW and self.lines_left == 0):
             self._vblank_owed = False
-            if self.vblank_dots is None:
-                when = step_at + (chip.regs.hds + 1) * CHARACTER_DOTS * divider
-            else:
-                when = step_at + self.vblank_dots * divider
-            self.schedule(max(when, mclk), "vblank")
+            when = max(mclk, start - self.vblank_lead * divider) if starts else step_at
+            self.schedule(when, "vblank")
 
     def vsync(self) -> None:
         """The vertical sync falls (the board calls this after `hsync` of the line it falls on)."""
@@ -207,7 +207,6 @@ class Sequencer:
         self._drop("display")
         if self.active_end > now:
             self.active_end = now
-        self._stepped = True
         if self._compare_owed:  # the last line's display ran on to here, or never started
             self._drop("raster")
             self._compare()
@@ -231,13 +230,9 @@ class Sequencer:
         if start < self.origin + chip.line_clocks + chip.hsync_clocks:
             self.schedule(start, "display")
 
-    def _first_display_line(self) -> bool:
-        """Is this line the display period's first? Asked when the scroll is taken, which may be
-        before the line's step has entered the period (a vertical sync on this line has already
-        left VDS by then)."""
-        if self._stepped:
-            return self.vphase == VPhase.VDW and self.display_count == 0
-        return self.vphase == VPhase.VDS and self.lines_left <= 0
+    def _latch(self, first_line: bool) -> None:
+        self.cr_cache = self.chip.regs.cr  # [mfr: CR SB/BB "valid from the next horizontal ..."]
+        self.chip.latch_scroll(first_line)
 
     def _compare(self) -> None:
         self._compare_owed = False

@@ -280,6 +280,28 @@ def test_the_first_line_starts_at_byr_whether_its_scroll_comes_before_or_after_t
         assert vdc._bg_y_offset == 3
 
 
+def test_the_display_starts_at_byr_at_every_hds():
+    """From HDS 39 at 5 MHz the scroll's place is past the next line's sync. No known game sets
+    it; the rule covers it (a review of 2026-12-23 found the first line one BYR late there)."""
+    for hds in (2, 5, 38, 39, 40, 41):
+        vdc = Vdc()
+        standard_display(vdc)
+        reg(vdc, r.HSR, hds << 8 | 2)
+        reg(vdc, r.BYR, 0x55)
+        raster = Raster(vdc)
+        raster.run_frames(1)
+        drawn = {}  # display line -> the vertical offset it is drawn with
+
+        def render(draw=vdc.render_line, vdc=vdc, drawn=drawn):
+            if vdc.seq.display_line:
+                drawn[vdc.seq.display_count] = vdc._bg_y_offset
+            draw()
+
+        vdc.render_line = render
+        raster.run_frames(1)
+        assert [drawn[n] for n in range(4)] == [0x55, 0x56, 0x57, 0x58], hds
+
+
 def test_bxr_and_the_layer_bits_are_taken_with_the_scroll():
     """OBSERVED: one place for BYR, BXR and CR's layer bits."""
     for early, changed in ((4, 26), (-4, 27)):
