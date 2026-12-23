@@ -25,10 +25,10 @@ The tests: `test_port.py` (18, moved from pcengine-python: the bus port, the VRA
 buffer, the slot wait), `test_timing.py` (43: the frame, the vertical blanking flag and its
 place, the raster compare and its place, the periods, the display start and width, burst mode,
 the cropped row), `test_pictures.py` (25: background, BXR/BYR and the scroll's place, layer
-enables, sprite priority, order, collision and overflow, both DMAs, the CPU slot), `test_board_options.py` (18: the line geometry
-parameters, the 16-bit port with the word/byte-pair property, raw pixels, `vram_words`). Their
-expected values come from Hudson's manual and MacDonald's pcetech (DOC), as each module cites; the
-places of the two flags and the scroll come from two emulators run as closed boxes (OBSERVED). None
+enables, sprite priority, order, collision and overflow, both DMAs, the CPU slot),
+`test_board_options.py` (18: the line geometry parameters, the 16-bit port with the word/byte-pair
+property, raw pixels, `vram_words`). Their expected values come from Hudson's manual and
+MacDonald's pcetech (DOC), as each module cites; the places of the two flags and the scroll come from two emulators run as closed boxes (OBSERVED). None
 comes from a capture of a chip.
 
 The README's example (a word written to video memory through the port) was extracted and run on
