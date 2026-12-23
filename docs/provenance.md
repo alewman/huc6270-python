@@ -18,6 +18,11 @@ are `3 * line_clocks`; and two PC-FX additions (`port_width=16`, `raw_pixels`), 
 PC-FX_Info's HuC6270 pinout (MIT, facts) and trap15's PC-FX pages (facts), as pcfx-python cites
 them. No emulator source was open while writing them.
 
+Note of 2026-12-22: a third PC-FX addition, `vram_words` (`a7170c4`, 2026-12-08), came after
+this was written. Its stated evidence is pcfx-python's observation of where one disc puts its
+sprite table (OBSERVED), and it is a HYPOTHESIS for the hardware (CHANGELOG.md,
+[board.md](board.md)); the commit names no other source.
+
 **Sources and their licences**: NOTICE.md. Closed boxes (Mednafen, Beetle PCE, Mesen2) were run by
 pcengine-python as detectors, never read (charter, licences point 3).
 
