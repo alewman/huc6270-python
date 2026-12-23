@@ -263,6 +263,23 @@ class Sequencer:
         else:
             self.lines_left = regs.vcr + FRONT_PORCH_EXTRA_LINES
 
+    def line_to_come(self, mclk: int) -> tuple[int | None, int]:
+        """For the blanking after the last display width, at `mclk`: the display line that the next
+        width will show (None if it shows none) and the time of that line's step. Every event up to
+        `mclk` has been run, or `mclk` is the coming end of the display width now running."""
+        step = self.origin + self.chip.hsync_clocks
+        if self.active_end <= step <= mclk:  # the line to come has had its step
+            return (self.display_count if self.display_line else None), step
+        if step < self.active_end:  # its sync has not fallen yet
+            step += self.chip.line_clocks
+        if self.burst_mode:
+            return None, step
+        if self.vphase == VPhase.VDW and self.lines_left > 0:
+            return self.display_count + 1, step
+        if self.vphase == VPhase.VDS and self.lines_left <= 0:
+            return 0, step
+        return None, step
+
     # -- the display width --------------------------------------------------------------------
 
     def _display_start(self, now: int) -> None:

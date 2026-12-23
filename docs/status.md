@@ -6,6 +6,11 @@ is the Python specification of the HuC6270. Nothing here ran on a real console; 
 evidence is tagged in the modules, and the machines that depend on the core judge it again
 (below).
 
+**Branch `sprite-fetch-2026-12-23`: a rule UNDER TRIAL** (the CPU waits while sprites are fetched;
+CHANGELOG.md). Measured on it, 2026-12-23: 142 unit tests pass on CPython 3.14.4 (104 and 38 new); the
+19 new seeded faults are caught. Not yet run on it: PyPy, the other 72 faults, the games (a comparison
+of 24 cards is running). The table below is the branch's parent, without the rule.
+
 ## Checks
 
 | Check | Command | Count | Measured |
@@ -73,6 +78,11 @@ There is no upstream core.
   to 24. A timed palette write after a raster interrupt, photographed on a console, would settle it.
 - The vertical blanking flag hangs from the display start on two emulators, and so it does here. The
   photographs that place it have one setting, HDS 0 at 5 MHz, and cannot say what it hangs from.
+- **The wait while sprites are fetched** (`Vdc.sprite_fetch_end`) rests on Hudson's table and one
+  emulator, Mesen2; Beetle PCE has no such wait. A program that times a VRAM write in the horizontal
+  blanking, with and without sprites on the line, on a console, would settle it. Two parts are
+  HYPOTHESIS: SB is read as the access comes, and the patterns are still read at the line step, so a
+  word stored between the fetch's end and that step shows in the line.
 - A line's scroll is placed when the sync falls and its display start at the line step, each with HDS
   as it stands then: an HDS write between the two moves one and not the other. Not studied.
 - Lines whose programmed characters fall far short of the board's line: both emulators run lines

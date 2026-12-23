@@ -451,6 +451,122 @@ FAULTS = [
         "        if self.raw_pixels:\n            # The DISP pin",
         "        if True:\n            # The DISP pin",
     ),
+    # the sprite fetch: when the VRAM is taken
+    (
+        "sprite fetch: SM 1 takes 8 dots",
+        "chip.py",
+        "SPRITE_FETCH_DOTS = (4, 4, 8, 16)",
+        "SPRITE_FETCH_DOTS = (4, 8, 8, 16)",
+    ),
+    (
+        "sprite fetch: SM 2 takes 4 dots",
+        "chip.py",
+        "SPRITE_FETCH_DOTS = (4, 4, 8, 16)",
+        "SPRITE_FETCH_DOTS = (4, 4, 4, 16)",
+    ),
+    (
+        "sprite fetch: SM 3 takes 8 dots",
+        "chip.py",
+        "SPRITE_FETCH_DOTS = (4, 4, 8, 16)",
+        "SPRITE_FETCH_DOTS = (4, 4, 8, 8)",
+    ),
+    (
+        "sprite fetch: runs up to the display",
+        "chip.py",
+        "(self.regs.hds + 1 - 2) * 8 * seq.divider",
+        "(self.regs.hds + 1) * 8 * seq.divider",
+    ),
+    (
+        "sprite fetch: always sixteen patterns",
+        "chip.py",
+        "min(start + len(entries) * width, free)",
+        "min(start + 16 * width, free)",
+    ),
+    (
+        "sprite fetch: the sprite layer's bit not asked",
+        "chip.py",
+        "if line is None or not self.regs.cr & r.CR_SPRITES:",
+        "if line is None:",
+    ),
+    (
+        "sprite fetch: a word left over by the display stored at its end",
+        "chip.py",
+        "            mclk = seq.active_end\n",
+        "            return seq.active_end\n",
+    ),
+    (
+        "sprite fetch: the line shown, not the line to come",
+        "sequencer.py",
+        "            return self.display_count + 1, step",
+        "            return self.display_count, step",
+    ),
+    (
+        "sprite fetch: none before display line 0",
+        "sequencer.py",
+        "            return 0, step",
+        "            return None, step",
+    ),
+    (
+        "sprite fetch: one after the last display line",
+        "sequencer.py",
+        "if self.vphase == VPhase.VDW and self.lines_left > 0:",
+        "if self.vphase == VPhase.VDW:",
+    ),
+    (
+        "sprite fetch: burst mode fetches",
+        "sequencer.py",
+        "        if self.burst_mode:\n            return None, step",
+        "        if False:\n            return None, step",
+    ),
+    (
+        "sprite fetch: the line's step not noticed",
+        "sequencer.py",
+        "if self.active_end <= step <= mclk:",
+        "if False:",
+    ),
+    (
+        "sprite fetch: the coming step taken a line early",
+        "sequencer.py",
+        "            step += self.chip.line_clocks\n        if self.burst_mode:",
+        "            pass\n        if self.burst_mode:",
+    ),
+    # the sprite fetch: which accesses are held
+    (
+        "VWR is not held",
+        "chip.py",
+        "HELD_REGISTERS = (r.MAWR, r.MARR, r.VRW)",
+        "HELD_REGISTERS = (r.MAWR, r.MARR)",
+    ),
+    (
+        "MAWR is not held",
+        "chip.py",
+        "HELD_REGISTERS = (r.MAWR, r.MARR, r.VRW)",
+        "HELD_REGISTERS = (r.MARR, r.VRW)",
+    ),
+    (
+        "MARR is not held",
+        "chip.py",
+        "HELD_REGISTERS = (r.MAWR, r.MARR, r.VRW)",
+        "HELD_REGISTERS = (r.MAWR, r.VRW)",
+    ),
+    (
+        "only the high byte is held",
+        "chip.py",
+        "        if register in HELD_REGISTERS:",
+        "        if msb and register in HELD_REGISTERS:",
+    ),
+    (
+        "every register is held",
+        "chip.py",
+        "        if register in HELD_REGISTERS:",
+        "        if register in r.VALID_REGISTERS:",
+    ),
+    (
+        "a word write is stored at the time it was asked for",
+        "chip.py",
+        "        if self.regs.select in HELD_REGISTERS:\n            mclk = self._data_access(mclk)",
+        "        if self.regs.select in HELD_REGISTERS:\n            self._data_access(mclk)",
+    ),
 ]
 
 EQUIVALENT: dict[str, str] = {}

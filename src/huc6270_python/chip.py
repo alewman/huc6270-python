@@ -25,6 +25,10 @@ phase against the line. A VRAM data access made during the display width is *acc
 and *committed* at the next CPU slot of an 8-dot cycle counted from the display start; BSY
 (status bit 6) is set until then; a second data access while one is pending holds the CPU
 (RDY) until the first commits. Mednafen instead charges a statistical 1-cycle penalty (C4).
+
+In the blanking before a display line the sprite pattern fetch takes the VRAM the same way
+(`Vdc.sprite_fetch_end`). What carries it: DOC for the slots taken from the CPU, OBSERVED on Mesen2
+for the wait and its start. Beetle PCE has no such wait; no console has been asked.
 """
 
 from __future__ import annotations
@@ -62,6 +66,15 @@ DISP = 0x200
 # (MWR D1-D0): mode 0 "CPU BAT CPU ??? CPU CG0 CPU CG1", modes 1 and 2 "BAT CPU CG0 CG1" over
 # two dots each, mode 3 none for the CPU (four-dot accesses, BAT then CG).
 CPU_SLOTS = ((0, 2, 4, 6), (2,), (2,), ())
+
+# [mfr: MWR table (b)] dots of the horizontal blanking that one sprite pattern takes, by sprite
+# access width (MWR D3-D2): four words of one dot; two of two dots (SM 1, half the planes); four of
+# two dots; the same of four dots, over two character cycles.
+SPRITE_FETCH_DOTS = (4, 4, 8, 16)
+
+# The registers whose writes wait for a VRAM access still pending, either byte. OBSERVED on Mesen2,
+# byte by byte (pcengine-python docs/sprite-fetch.md); Beetle PCE could not be asked there.
+HELD_REGISTERS = (r.MAWR, r.MARR, r.VRW)
 
 
 class Vdc:
@@ -231,22 +244,24 @@ class Vdc:
         does (the first). Counted in 16-dot patterns (a 32-wide sprite is two), as `sprites.scan`
         counts them: a reading of "number of sprites", provisional."""
         regs = self.regs
-        mwr = self._mwr_cache | (regs.mwr & 0x80)
-        sm = (mwr >> 2) & 3
-        d = regs.hdw + 1
+        entries, overflow = self._scan_sprites(line)
         e = regs.hde + (regs.value[r.HSR] & 0x1F) + regs.hds + 3
-        searched = 64 if d >= 32 else (2 * d + 1 if sm < 2 else 2 * d)
-        fetched = (2 * (e - 2), 2 * (e - 2), e - 2, (e - 2) // 2)[sm]
+        fetched = (2 * (e - 2), 2 * (e - 2), e - 2, (e - 2) // 2)[(self._mwr_cache >> 2) & 3]
         fetched = max(0, min(sprites.SPRITE_LIMIT, fetched))
-        entries, overflow = sprites.scan(
-            self.vram, self.vram_words, self.sat, line, mwr, searched=searched
-        )
         if len(entries) > fetched:
             entries = entries[:fetched]
             overflow = True
         self._sprite_entries = entries
         if overflow and regs.cr & r.CR_OVERFLOW_IRQ:
             self.status |= r.OR
+
+    def _scan_sprites(self, line: int) -> tuple[list[sprites.Entry], bool]:
+        """The patterns that `line` asks for, 16 at most, among the entries searched, and whether
+        there were more: before the blanking's length cuts them (`fetch_sprites`)."""
+        mwr = self._mwr_cache | (self.regs.mwr & 0x80)
+        d = self.regs.hdw + 1
+        searched = 64 if d >= 32 else (2 * d + 1 if (mwr >> 2) & 3 < 2 else 2 * d)
+        return sprites.scan(self.vram, self.vram_words, self.sat, line, mwr, searched=searched)
 
     def collision_hit(self) -> None:
         if self.regs.cr & r.CR_COLLISION_IRQ:
@@ -376,12 +391,13 @@ class Vdc:
             return
         msb = port == 3
         register = regs.select
+        if register in HELD_REGISTERS:
+            # while an access is pending, either byte holds the CPU until it commits
+            mclk = self._data_access(mclk)
         if register == r.VRW:
             if not msb:
                 regs.write_latch = value
                 return
-            # a second data access while one is pending holds the CPU until it commits
-            mclk = self._data_access(mclk)
             address = regs.value[r.MAWR]
             self._pending_write = (address, (value << 8) | regs.write_latch)
             regs.value[r.MAWR] = (address + regs.increment) & 0xFFFF
@@ -393,7 +409,6 @@ class Vdc:
         if register == r.BYR:
             self._byr_written = True  # either byte: the next line takes BYR + 1
         elif msb and register == r.MARR:
-            mclk = self._data_access(mclk)
             self._pending_read = regs.value[r.MARR]
             self._schedule_commit(mclk)
         elif msb and register == r.LENR:
@@ -435,12 +450,15 @@ class Vdc:
         whole register. [doc: T15 "HuC6270": register select (W) at 400h, data at 404h; "0x12 ...
         Setting this starts the DMA transfer"; VWR "writes the data to the address in 0x00 then
         increases it"] U21 (HYPOTHESIS, pcfx-python decision 8): the word acts as the byte pair LSB
-        then MSB at the same time; the LSB of a pair never waits, so this is exact to the pair."""
+        then MSB at the same time; if the LSB waits, the MSB comes when it is let go."""
         if self.port_width != 16:
             raise RuntimeError("write16 needs port_width=16 (the 8/16 pin wired for words)")
         if not port & 2:
             self.write(0, value & 0xFF, mclk)
             return
+        self.catch_up(mclk)
+        if self.regs.select in HELD_REGISTERS:
+            mclk = self._data_access(mclk)
         self.write(2, value & 0xFF, mclk)
         self.write(3, (value >> 8) & 0xFF, mclk)
 
@@ -497,22 +515,49 @@ class Vdc:
             self.commit_pending()
 
     def slot_time(self, mclk: int) -> int:
-        """Earliest time at or after `mclk` that the CPU owns a VRAM slot (U1, provisional)."""
+        """Earliest time at or after `mclk` that the CPU owns a VRAM slot (U1, provisional): in the
+        display width one of the slots MWR's VM leaves it, in the blanking after it any time that
+        the next line's sprite fetch does not take."""
         seq = self.seq
-        if not (seq.active_display and seq.active_start <= mclk < seq.active_end):
-            return mclk
-        div = seq.divider
-        dot = -(-(mclk - seq.active_start) // div)  # first dot boundary at or after mclk
-        slots = CPU_SLOTS[self.regs.mwr & 3]
-        if not slots:
-            return seq.active_end
-        while True:
+        if seq.active_display and seq.active_start <= mclk < seq.active_end:
+            div = seq.divider
+            dot = -(-(mclk - seq.active_start) // div)  # first dot boundary at or after mclk
+            slots = CPU_SLOTS[self.regs.mwr & 3]
             when = seq.active_start + dot * div
-            if when >= seq.active_end:
-                return seq.active_end
-            if dot % 8 in slots:
-                return when
-            dot += 1
+            while slots and when < seq.active_end:
+                if dot % 8 in slots:
+                    return when
+                dot += 1
+                when = seq.active_start + dot * div
+            mclk = seq.active_end
+        if mclk < seq.active_end:
+            return mclk
+        return max(mclk, self.sprite_fetch_end(mclk))
+
+    def sprite_fetch_end(self, mclk: int) -> int:
+        """When the VRAM is the CPU's again in the blanking that `mclk` (at or after the last
+        display width's end) lies in: the end of the sprite pattern fetch for the line to come, or
+        that display width's end if there is none.
+
+        - The fetch takes every dot, `SPRITE_FETCH_DOTS` a pattern [mfr: MWR table (b), sprite
+          access width: a character cycle in the horizontal blanking is all SP0-SP3, no CPU].
+        - It leaves the last two characters before the display alone [mfr: 2.4.1 (6), e - 2], and
+          runs up to them if the line asks for more than fits (OBSERVED on Mesen2, SM 2 and 3).
+        - It begins where the display width ends, and the CPU waits for it: OBSERVED on Mesen2
+          alone (pcengine-python docs/sprite-fetch.md, a probe card). **Beetle PCE shows no wait
+          that goes with the sprites**: the two detectors disagree, and no console has judged it.
+        - SB is read as the access comes (HYPOTHESIS: where the chip takes it is not known)."""
+        seq = self.seq
+        start = seq.active_end
+        line, step = seq.line_to_come(mclk)
+        if line is None or not self.regs.cr & r.CR_SPRITES:
+            return start
+        width = SPRITE_FETCH_DOTS[(self._mwr_cache >> 2) & 3] * seq.divider
+        free = step + (self.regs.hds + 1 - 2) * 8 * seq.divider
+        if min(start + sprites.SPRITE_LIMIT * width, free) <= mclk:
+            return start  # past the longest fetch: no need to count
+        entries, _ = self._scan_sprites(line)
+        return max(start, min(start + len(entries) * width, free))
 
     # -- display ------------------------------------------------------------------------------
 

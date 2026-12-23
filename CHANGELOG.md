@@ -30,6 +30,15 @@
   by review): its taking point is past the next line's sync, and the display started at BYR + 1.
   It starts at BYR at every HDS now. No known game sets it. `Sequencer._stepped` is gone; a scroll
   taken before the line step is the event "early latch". One test, one fault (72).
+- **UNDER TRIAL, on branch `sprite-fetch-2026-12-23` only: the CPU waits while sprites are fetched**
+  (2026-12-23, behaviour), in two halves. (1) From the end
+  of the display width the VRAM is taken for 4 dots a pattern of the line to come (8 at SM 2, 16 at SM
+  3), up to two characters before the display. (2) While an access is pending, a write to either byte
+  of VWR, MAWR or MARR holds the CPU (it was: the high byte of VWR and MARR). DOC for the slots taken
+  from the CPU (MWR table (b), 2.4.1 (6)); OBSERVED on Mesen2 for the wait, its start and the bytes
+  held. **Beetle PCE shows no such wait**: two detectors disagree, and no console has judged it.
+  pcengine-python docs/sprite-fetch.md. 38 tests, 19 faults (91). No saved field changes; a state
+  taken before runs on with the new waits.
 - **Saved states:** since `a7170c4` the chip's saved fields are `_bg_y_counter`, `_rcr_compared` and
   `vblank_dots` out, `_byr_written`, `_compare_owed` and `vblank_lead` in, and the events "latch" and
   "early latch". A machine that saves the chip must raise its own format number.
