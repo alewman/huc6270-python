@@ -6,67 +6,145 @@
 > fixes start in huc6270-python and flow down by merges ·
 > [family charter](https://github.com/alewman/emulator-lineage/blob/main/docs/charter.md)
 
-A readable, pure-Python model of Hudson's **HuC6270** video display controller (the "7up"): the
-register file and CPU port, the VRAM access slots and `/BUSY` wait, the line machine (horizontal
-and vertical periods on the board's master clock), the background and sprite layers, the two DMAs,
-burst mode and the four interrupt flags. Tier `x-python`: the specification.
+The Hudson HuC6270 is the video chip of NEC's PC Engine (1987, the TurboGrafx-16 abroad): the
+SuperGrafx has two of them, and so does the PC-FX. It owns the video memory, draws a scrolling
+background of 8x8 tiles and the sprites over it, and tells the processor when things happen on
+the screen. This repository is that chip in plain Python, written to be read: each rule in the
+code names the document it comes from. It is the specification the family's PC Engine and PC-FX
+emulators use for this chip.
 
-It was written inside pcengine-python (its `vdc/` package, behind import-boundary tests) and
-**broken out with its history on 2026-12-07**, when the second board that needs it arrived:
-pcfx-python, whose PC-FX has two HuC6270s on the HuC6261 (Aubrey: "extract the HuC6270"; the
-family rule that a chip a second project needs becomes its own core). The model's behaviour is
-unchanged by the move: pcengine-python's gates read the same before and after (its docs/status.md).
+**Choose this repository** to learn how the chip works or to build a machine in Python. It is
+one chip, not a console: it produces rows of numbers, not a picture, and it needs a host to
+give it its timing. To run a game, use
+[pcengine-python](https://github.com/alewman/pcengine-python), which is built on it. For a Rust
+program use [huc6270-rust](https://github.com/alewman/huc6270-rust).
 
-## What a board supplies
+## What the chip does in a PC Engine
+
+The processor reaches the chip through four addresses: one selects a register, two carry a
+16-bit value a byte at a time. Through them a game fills the chip's own memory (32,768 16-bit
+words in a PC Engine) with tile pictures, a map of which tile goes where, and sprite pictures,
+and sets the scroll position and the size and place of the picture. Video memory can only be
+reached at certain moments of each line, so the chip makes the processor wait when it asks at
+the wrong one. A table of 64 sprites is copied from video memory into the chip when vertical
+blanking begins, on request or every frame.
+
+For every dot of every line the chip puts out nine bits: a colour number and whether it came
+from a sprite. A second chip, the HuC6260 colour encoder (not in this repository), holds the
+palette, turns those bits into colour, and supplies the dot clock and the sync pulses that
+drive this chip's line counter. The chip raises one interrupt line to the processor for the
+events a game enables: the start of vertical blanking, a chosen scan line (how games split the
+screen), a collision with sprite 0, too many sprites on a line, and the end of either of the
+two block copies it can make within its own memory by itself ("DMA").
+
+## What works, and what does not
+
+**Works.** The register file and the processor's port, the access moments and the wait signal,
+the line and frame timing from the programmed periods, the background with scrolling, the
+sprites with their priority, collision and overflow, both DMAs, burst mode (a frame with both
+layers switched off), and the status and interrupt flags. Three options for the PC-FX: a 16-bit port, the display
+pin as a tenth output bit, and 65,536 words of video memory.
+
+**Not here.** Colours, sync generation and the picture itself (the HuC6260, in pcengine-python);
+the SuperGrafx's priority chip that combines two of these; the processor. The host calls the
+chip at the start of each line and collects each line's row; `tests/raster.py` is the smallest
+such host.
+
+**Not known.** Nothing here was run on a real console. The rules rest on Hudson's manual and
+Charles MacDonald's hardware notes, on MAME's permissively licensed source read as a
+description where both are silent, and in a few places on values fitted to make named tests
+pass: the dot at which vertical blanking is flagged (`vblank_dots`) is FITTED to photographs
+of a test program on a real console, judged by eye. Exactly when in a line the processor's
+accesses are served, and what the chip draws on the line where the display starts, are open
+(docs/status.md, "Open"). The three PC-FX options are each a HYPOTHESIS: no document gives the
+PC-FX's video memory size, and no PC-FX measurement was available. Version 0.1.0, not on PyPI.
+
+## A short example
+
+Python 3.11 or newer (CPython or PyPy), no dependencies.
+
+```console
+git clone https://github.com/alewman/huc6270-python
+cd huc6270-python
+python -m venv .venv && .venv/bin/pip install -e '.[dev]'
+```
 
 ```python
 from huc6270_python import Vdc
+from huc6270_python import regs as r
 
-vdc = Vdc(
-    hold=...,  # callable(clocks): the CPU is held (/BUSY on RDY or READY)
-    serve=...,  # callable(vdc) -> time: the board runs until a pending access is served
-    power_on=None,  # random.Random for random VRAM at power-on (U7), else zeros
-    vblank_dots=-16,  # U19, FITTED to Covell's photographs (pcengine-python)
-    dma_resumes=True,  # C7
-    line_clocks=1365,  # the sync generator's line, in master clocks
-    hsync_clocks=237,  # the horizontal sync's width at the start of each line
-    port_width=8,  # the 8/16 pin: 8 = byte ports read/write, 16 = word ports read16/write16
-    raw_pixels=False,  # pixel_row with the DISP pin as bit 9
-    vram_words=0x8000,  # the VRAM fitted: 32K words (PC Engine) or the whole 64K space
-)
+
+def register(vdc, number, value):  # what a game does: select, low byte, high byte
+    vdc.write(0, number, 0)  # the last argument is the time, in master-clock ticks
+    vdc.write(2, value & 0xFF, 0)
+    vdc.write(3, value >> 8, 0)
+
+
+vdc = Vdc()  # the PC Engine's defaults
+register(vdc, r.MAWR, 0x0100)  # the video-memory address to write at
+register(vdc, r.VRW, 0x1234)  # the word; it is stored when its high byte arrives
+assert vdc.vram[0x100] == 0x1234
+assert vdc.regs.value[r.MAWR] == 0x0101  # and the address has stepped on by one
 ```
 
-The board calls `hsync(mclk, divider)` as each line starts, `vsync()` after it on the line its
-vertical sync falls, runs the chip with `catch_up(mclk)` / `next_event()`, and takes each line's
-pixels with `pixel_row(dots)`: one entry per dot from the end of the horizontal sync, VD0-VD7 in
-bits 7-0 and SP8G in bit 8 (the PC Engine's VCE indexes its 512 colours with them), and with
-`raw_pixels` DISP in bit 9. `tests/raster.py` is a minimal board written for the tests.
+To get a picture, a host calls `hsync(mclk, divider)` as each line starts and `vsync()` on the
+line where the vertical sync falls, runs the chip with `catch_up(mclk)` and `next_event()`, and
+takes each line with `pixel_row(dots)`. `Vdc(hold=..., serve=...)` receives the processor's
+waits; [docs/board.md](docs/board.md) lists every constructor argument.
 
-The defaults are the PC Engine's. The three PC-FX additions, each HYPOTHESIS until a PC-FX
-measurement says otherwise (pcfx-python's U21):
+## How it is tested, and what each test proves
 
-- **16-bit port** (`port_width=16`): two ports by A1, status/select and the data word. A word
-  access acts as the byte pair LSB then MSB at the same time (pcfx-python decision 8); a property
-  test checks word and byte-pair runs equal in VRAM, registers, values read and CPU hold.
-- **Raw pixels** (`raw_pixels=True`): DISP (pin 27 of PC-FX_Info's pinout) over the display width
-  of a display line, so the HuC6261 can tell the VDC's backdrop from its border.
-- **64K words of VRAM** (`vram_words=0x10000`): the chip's whole address space as memory (the PC
-  Engine fits 32K, the upper half a mirror whose writes are lost). pcfx-python's evidence: Ginga
-  Ojousama Densetsu Yuna FX writes its sprite table to $FF00 and points SATB there (OBSERVED);
-  no document gives the PC-FX's VRAM size.
+| Test | Its answers came from | Passing shows | It cannot show |
+| --- | --- | --- | --- |
+| 68 unit tests: the port (18), timing (16), pictures (16), the host's options (18) | Hudson's HuC6270 manual and MacDonald's notes (DOC; MacDonald says he tested on a console), worked out by hand | the code does what those documents say | that the documents are complete or right; real timing |
+| 49 faults put into the code on purpose, one at a time (`scripts/seeded_faults.py`) | this repository | 49 of 49 are caught by a unit test: the tests can fail | anything about the chip |
+| huc6270-rust's 80 generated cases | this code | the Rust version does what this one does | anything about the chip |
+| Whole-machine checks in pcengine-python: test programs, pictures, comparisons with other emulators | named there, each with its judge | how the chip behaves inside a console | see that repository; an emulator is a detector of disagreement, not the hardware |
 
-## How it is proven
+The first two rows gave 68 passed (CPython 3.14 and PyPy 3.11) and 49 of 49 on 2026-12-22 at
+commit `a7170c4`, in a new clone. The others are run and recorded in their own repositories.
+[docs/status.md](docs/status.md) has each command, count and date.
 
-`TMPDIR=<a folder on /data> nice scripts/gate.sh`: ruff, the unit tests on CPython and PyPy, and
-the seeded faults (49 one-line faults, each caught). The counts and the commit they were measured
-at are in [docs/status.md](docs/status.md). The chip is judged again by every board that pins it:
-pcengine-python's picture tests and its referee runs, the SuperGrafx and CD add-ons, and the Rust
-lockstep gates (pcengine-rust and its forks against pcengine-python). Nothing here ran on a real
-console: the evidence for each rule is tagged where it is written (pcetech, Hudson's manual,
-MAME's BSD-3 files read as descriptions, closed-box fits), and "matches the boards' referees" is
-not "matches the hardware".
+```console
+.venv/bin/python -m pytest -q                            # about 3 s
+.venv/bin/python -I scripts/seeded_faults.py --jobs 2    # about a minute; copies go under $TMPDIR
+scripts/gate.sh                                          # lint, both, and PyPy (.venv-pypy)
+```
 
-## Licence
+## Where it sits in the family
 
-MIT (LICENSE). Notices for what informed it: [NOTICE.md](NOTICE.md); provenance:
+This is one of a family of emulators that keeps three versions of each part. The Python one
+(this) is the specification, where hardware behaviour is defined and corrected;
+[huc6270-rust](https://github.com/alewman/huc6270-rust) transcribes it line by line and must
+match it on every value and every row;
+[huc6270-rust-fast](https://github.com/alewman/huc6270-rust-fast) makes that faster without
+changing a result. A bug found in a Rust version is reported here, fixed here, and carried
+down. The chip was written inside pcengine-python and broken out, with its history, on
+2026-12-07, when a second machine needed it.
+[pcengine-python](https://github.com/alewman/pcengine-python) depends on it at commit
+`a7170c4`, and supergrafx-python and pcenginecd-python are built on that board; pcfx-python
+depends on the same commit. huc6270-rust follows the earlier commit `bd8ac38`: the 65,536-word
+option has not been carried to Rust.
+
+## More to read
+
+- [docs/board.md](docs/board.md): what a host supplies, argument by argument, and the three
+  PC-FX options.
+- [docs/status.md](docs/status.md): the checks, with commands, counts and dates; what is open.
+- [docs/provenance.md](docs/provenance.md): where the code came from and what informed it.
+- [NOTICE.md](NOTICE.md), [CHANGELOG.md](CHANGELOG.md).
+- The chip explained at length, with its open questions: pcengine-python's `docs/vdc.md`.
+
+## Licence and credits
+
+MIT ([LICENSE](LICENSE)). Notices for what informed it: [NOTICE.md](NOTICE.md); provenance:
 [docs/provenance.md](docs/provenance.md).
+
+The behaviour comes from Hudson Soft's HuC6270 manual, Charles MacDonald's pcetech.txt, the
+PCEdev wiki, and MAME's `huc6270.cpp` and `huc6260.cpp` (BSD-3-Clause, copyright Wilbert Pol), read as a
+description where the first two are silent: no code was transcribed, and the notice is in
+NOTICE.md. The PC-FX options were written from PC-FX_Info's HuC6270 pinout (MIT) and trap15's
+PC-FX pages, as pcfx-python cites them. The package was written in pcengine-python's clean
+rewrite of 2026-11-19 and contains no code from the GPL and LGPL emulators those documents cite
+(Mednafen, Beetle PCE, Mesen2, Geargrafx, the MiSTer core, MAME's GPL files): they were run as
+closed boxes only, never read.
