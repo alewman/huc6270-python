@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Changelog
 
-## 0.1.0 (unreleased, local)
+## 0.1.0 (not tagged; the repository is public and machines depend on it by commit)
 
 - Broken out of pcengine-python's `vdc/` package with its history (2026-12-07).
 - The line geometry is the board's: `line_clocks`, `hsync_clocks` (defaults 1365, 237).
