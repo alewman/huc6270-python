@@ -37,8 +37,10 @@
   of VWR, MAWR or MARR holds the CPU (it was: the high byte of VWR and MARR). DOC for the slots taken
   from the CPU (MWR table (b), 2.4.1 (6)); OBSERVED on Mesen2 for the wait, its start and the bytes
   held. **Beetle PCE shows no such wait**: two detectors disagree, and no console has judged it.
-  pcengine-python docs/sprite-fetch.md. 38 tests, 19 faults (91). No saved field changes; a state
-  taken before runs on with the new waits.
+  pcengine-python docs/sprite-fetch.md. 55 tests, 28 faults (100). No saved field changes; a state
+  taken before runs on with the new waits. (17 of the tests, nine of the faults and one mend came from
+  its review: with a display width that runs to the next line's step, a word waiting for its end was
+  given the sprites of the line just shown.)
 - **Saved states:** since `a7170c4` the chip's saved fields are `_bg_y_counter`, `_rcr_compared` and
   `vblank_dots` out, `_byr_written`, `_compare_owed` and `vblank_lead` in, and the events "latch" and
   "early latch". A machine that saves the chip must raise its own format number.

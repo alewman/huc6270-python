@@ -9,11 +9,14 @@ evidence is tagged in the modules, and the machines that depend on the core judg
 **Branch `sprite-fetch-2026-12-23`: a rule UNDER TRIAL** (the CPU waits while sprites are fetched;
 CHANGELOG.md). Measured on it, 2026-12-23:
 
-- 142 unit tests (104 and 38 new) pass on CPython 3.14.4 and on PyPy 7.3.20; pcengine-python's 225
-  tests pass on CPython with this core.
-- Seeded faults: **91 of 91 caught** at `db85496`, in five runs (four of 19, one of 15; `--only`), each with its own
+- 159 unit tests (104 and 55 new) pass on CPython 3.14.4 and on PyPy 7.3.20, at `d2bb35e`.
+- Seeded faults: **100 of 100 caught** at `d2bb35e`, in five runs of 20 (`--only`), each with its own
   check that the unfaulted copy passes.
-- Games: 24 cards, frames 1 to 600, against Mesen2 (OBSERVED). 19 do not change. Air Zonk is one frame
+- A reviewer's own model of the rule: 0 of 10,101 writes differ in his 26 general cases, and 0 of 13,195
+  in the seven with a display as long as the line, no CPU slot in it, or the first and last lines (166
+  differed at `1d10266`: a word waiting for a display that runs to the next line's step was given the
+  sprites of the line just shown). His scripts, rerun on `d2bb35e`; they are not in this repository.
+- Games, at `4f4be67`, before that mend: 24 cards, frames 1 to 600, against Mesen2 (OBSERVED). 19 do not change. Air Zonk is one frame
   nearer throughout. Of the 24 other changed frames (three Barbarian cards, After Burner II) 21 are
   nearer and **3 farther**: two by a write that the game's timer makes late, the third (Barbarian, Amiga
   500, frame 215) without a cause found (pcengine-python docs/sprite-fetch.md, "What it did").
