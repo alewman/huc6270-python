@@ -68,8 +68,8 @@ FAULTS = [
     (
         "64K words: the sprites read only the lower half",
         "chip.py",
-        "            self.vram, self.vram_words, self.sat, line, mwr, searched=searched",
-        "            self.vram, VRAM_WORDS, self.sat, line, mwr, searched=searched",
+        "        return sprites.scan(self.vram, self.vram_words, self.sat, line, mwr, searched=searched)",
+        "        return sprites.scan(self.vram, VRAM_WORDS, self.sat, line, mwr, searched=searched)",
     ),
     (
         "64K words: reads of the upper half give 0",

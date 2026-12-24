@@ -101,7 +101,7 @@ waits; [docs/board.md](docs/board.md) lists every constructor argument.
 | --- | --- | --- | --- |
 | 38 unit tests of the wait while sprites are fetched | Hudson's table for the dots a pattern takes (DOC), Mesen2 run as a closed box for the rest (OBSERVED), worked out by hand | the code does what the table says and what was observed on that one emulator | that a console waits at all: Beetle PCE does not |
 | 104 other unit tests: the port (18), timing (43), pictures (25), the host's options (18) | Hudson's HuC6270 manual and MacDonald's notes (DOC; MacDonald says he tested on a console), worked out by hand; where in a line the raster and blanking flags rise and the scroll is taken, from two other emulators run as closed boxes (OBSERVED) | the code does what those documents say, and what was observed | that the documents or the emulators are complete or right; real timing |
-| 91 faults put into the code on purpose, one at a time (`scripts/seeded_faults.py`) | this repository | the 19 for the sprite-fetch wait are caught by a unit test; so were the other 72, before that rule (not yet rerun with it): the tests can fail | anything about the chip |
+| 91 faults put into the code on purpose, one at a time (`scripts/seeded_faults.py`) | this repository | 91 of 91 are caught by a unit test: the tests can fail | anything about the chip |
 | huc6270-rust's 80 generated cases | this code | the Rust version does what this one does | anything about the chip |
 | Whole-machine checks in pcengine-python: test programs, pictures, comparisons with other emulators | named there, each with its judge | how the chip behaves inside a console | see that repository; an emulator is a detector of disagreement, not the hardware |
 
