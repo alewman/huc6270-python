@@ -13,9 +13,11 @@ CHANGELOG.md). Measured on it, 2026-12-23:
   tests pass on CPython with this core.
 - Seeded faults: the full run caught 90 of 91. The other, no. 7, was not applied, because the text it
   replaces had moved; it was mended and then caught in a run of its own. No full run since.
-- Games: **not finished, and not all good.** A comparison of 24 cards was stopped after 12: one frame of
-  After Burner II stopped matching Mesen2, two began to, and 20 changed frames of the three Barbarian
-  cards are not judged yet (pcengine-python docs/sprite-fetch.md, "What it did").
+- Games: 24 cards, frames 1 to 600, against Mesen2 (OBSERVED). 19 do not change. Air Zonk is one frame
+  nearer throughout. Of the 24 other changed frames (three Barbarian cards, After Burner II) 21 are
+  nearer and **3 farther**: two by a write that the game's timer makes late, the third (Barbarian, Amiga
+  500, frame 215) without a cause found (pcengine-python docs/sprite-fetch.md, "What it did").
+  The whole library has not been run.
 
 The table below is the branch's parent, without the rule.
 
