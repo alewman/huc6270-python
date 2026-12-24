@@ -521,14 +521,56 @@ FAULTS = [
     (
         "sprite fetch: the line's step not noticed",
         "sequencer.py",
-        "if self.active_end <= step <= mclk:",
-        "if False:",
+        "            if self.active_end <= step:",
+        "            if False:",
     ),
     (
         "sprite fetch: the coming step taken a line early",
         "sequencer.py",
-        "            step += self.chip.line_clocks\n        if self.burst_mode:",
-        "            pass\n        if self.burst_mode:",
+        "            step += self.chip.line_clocks  # the next line's",
+        "            pass  # the next line's",
+    ),
+    (
+        "sprite fetch: a step still to run counts as run",
+        "sequencer.py",
+        '        if not any(name == "step" for _, _, name in self._events):',
+        "        if True:",
+    ),
+    (
+        "sprite fetch: a step at the display's own end counts as still to run",
+        "sequencer.py",
+        "            if self.active_end <= step:",
+        "            if self.active_end < step:",
+    ),
+    (
+        "sprite fetch: the blanking before line 0 counts line 1's sprites",
+        "sequencer.py",
+        "            return 0, step",
+        "            return 1, step",
+    ),
+    (
+        "sprite fetch: the sprite layer's bit as the line took it",
+        "chip.py",
+        "if line is None or not self.regs.cr & r.CR_SPRITES:",
+        "if line is None or not seq.cr_cache & r.CR_SPRITES:",
+    ),
+    (
+        "sprite fetch: the access width as written, not as taken",
+        "chip.py",
+        "        width = SPRITE_FETCH_DOTS[(self._mwr_cache >> 2) & 3]",
+        "        width = SPRITE_FETCH_DOTS[(self.regs.mwr >> 2) & 3]",
+    ),
+    (
+        "sprite fetch: over after eight patterns' time",
+        "chip.py",
+        "if min(start + sprites.SPRITE_LIMIT * width, free) <= mclk:",
+        "if min(start + 8 * width, free) <= mclk:",
+    ),
+    (
+        "sprite fetch: all 64 entries searched on a narrow display",
+        "chip.py",
+        "        entries, _ = self._scan_sprites(line)\n",
+        "        entries, _ = sprites.scan(\n            self.vram, self.vram_words, self.sat, line, self._mwr_cache\n        )\n",
     ),
     # the sprite fetch: which accesses are held
     (
@@ -566,6 +608,18 @@ FAULTS = [
         "chip.py",
         "        if self.regs.select in HELD_REGISTERS:\n            mclk = self._data_access(mclk)",
         "        if self.regs.select in HELD_REGISTERS:\n            self._data_access(mclk)",
+    ),
+    (
+        "the 16-bit port does not run the chip up to the write first",
+        "chip.py",
+        "        self.catch_up(mclk)\n        if self.regs.select in HELD_REGISTERS:",
+        "        if self.regs.select in HELD_REGISTERS:",
+    ),
+    (
+        "a data read waits for a pending write too",
+        "chip.py",
+        "        if self._pending_read is not None:\n            # The word the last",
+        "        if self.bsy:\n            # The word the last",
     ),
 ]
 

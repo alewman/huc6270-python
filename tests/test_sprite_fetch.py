@@ -20,7 +20,7 @@ from huc6270_python import regs as r
 
 FIRST_LINE = 25  # the frame line of display line 0 (VSW $02, VDS $17)
 END = 1357  # the display's end in the standard mode (HDS 2, HDW $1F, 5 MHz)
-SPRITE_LINES = range(64, 128)
+STEP = 1365 + 237  # the next line's step
 
 
 def make(
@@ -162,6 +162,67 @@ def test_a_fetch_that_runs_past_the_line_step_still_holds_the_vram():
     assert let_go(vdc, raster, 127, 1365 + 237 + 1) == 1365 + 237 + 1  # 128 has no sprites
 
 
+@pytest.mark.parametrize("hdr", [0x0428, 0x0440])  # 41 characters, to just past the step; 65
+@pytest.mark.parametrize(
+    "at", [800, 1365 + 100, STEP - 1, STEP], ids=["shown", "after the sync", "last clock", "step"]
+)
+def test_a_display_as_long_as_the_line_waits_for_the_line_to_come(hdr, at):
+    # VM 3 leaves the CPU no slot in the display, so a word waits to its end, which is the step
+    # itself. The fetch then has one character's time: two are left free before the display.
+    vdc, raster, _ = make(16, hdr=hdr, mwr=3)
+    assert let_go(vdc, raster, 62, at) == STEP
+    assert let_go(vdc, raster, 63, at) == STEP + 32
+    assert let_go(vdc, raster, 126, at) == STEP + 32
+    assert let_go(vdc, raster, 127, at) == STEP
+
+
+def test_a_display_as_long_as_the_line_before_the_first_line_and_after_the_last():
+    vdc, raster, _ = make(16, top=0, hdr=0x0428, mwr=3)
+    assert let_go(vdc, raster, -1, STEP - 1) == STEP - 1  # no display is on: the VRAM is free
+    assert let_go(vdc, raster, -1, STEP) == STEP + 32
+    vdc, raster, _ = make(16, top=192, hdr=0x0428, mwr=3)
+    assert let_go(vdc, raster, 222, 800) == STEP + 32
+    assert let_go(vdc, raster, 223, 800) == STEP
+
+
+def test_the_blanking_before_the_first_line_counts_that_lines_sprites():
+    vdc, raster, _ = make(16, top=1)  # on lines 1 to 64
+    assert let_go(vdc, raster, -1, END) == END
+    assert let_go(vdc, raster, 0, END) == END + 256
+
+
+def test_a_narrow_display_counts_only_the_sprites_it_searches():
+    # 16 characters: 2 * 16 + 1 = 33 entries of the table at SM 0 [mfr: 2.4.1 (6)]
+    end = 237 + (3 + 16) * 32
+    vdc, raster, _ = make(0, hdr=0x040F)
+    for entry in range(30, 40):
+        for i, word in enumerate((64 + 64, 32, 0x0200, 0x3000)):
+            vdc.sat[4 * entry + i] = word
+    assert let_go(vdc, raster, 80, end) == end + 3 * 16  # 30, 31 and 32
+
+
+def test_the_access_width_counts_as_the_vertical_blanking_took_it():
+    vdc, raster, _ = make(8)
+    raster.run_to(line_at(70))
+    reg(vdc, r.MWR, 0x0C, raster.mclk)  # SM 3 [mfr: MWR: valid at the vertical blanking]
+    assert let_go(vdc, raster, 80, END) == END + 8 * 16
+
+
+def test_a_word_late_in_a_long_fetch_still_waits():
+    vdc, raster, _ = make(16)
+    assert let_go(vdc, raster, 80, END + 200) == END + 256
+    assert let_go(vdc, raster, 81, END + 255) == END + 256
+
+
+@pytest.mark.parametrize("before, after, end", [(0xC0, 0x80, END), (0x80, 0xC0, END + 256)])
+def test_the_sprite_layers_bit_counts_as_it_is_when_the_word_comes(before, after, end):
+    # HYPOTHESIS: where the chip takes it for the fetch is not known (sprite_fetch_end)
+    vdc, raster, _ = make(16, cr=before)
+    raster.run_to(line_at(80) + 700)  # in the display of the line before the fetch
+    reg(vdc, r.CR, after, raster.mclk)
+    assert let_go(vdc, raster, 80, END) == end
+
+
 @pytest.mark.parametrize("cr, end", [(0x0040, END + 256), (0x0080, END), (0x0000, END)])
 def test_the_fetch_needs_the_sprite_layer_and_not_the_background(cr, end):
     vdc, raster, _ = make(16, cr=cr)
@@ -224,6 +285,28 @@ def test_a_read_waits_for_the_fetch_to_end():
     vdc.write(0, r.VRW, zero + END)
     assert vdc.read(2, zero + END + 30) == 0xEF
     assert held == [8 * 16 - 30]
+
+
+def test_a_data_reads_low_byte_does_not_wait_for_a_pending_write():
+    vdc, raster, held = make(8)
+    zero = line_at(80)
+    vdc.vram[0x0700] = 0xBEEF
+    reg(vdc, r.MARR, 0x0700, zero)
+    raster.run_to(zero + END)  # the word is in the buffer by now
+    word_written(vdc, raster, zero + END)
+    assert vdc.read(2, zero + END + 30) == 0xEF
+    assert held == [] and vdc.bsy
+
+
+def test_the_16_bit_port_asks_for_no_wait_once_the_word_is_stored():
+    vdc, raster, _ = make(8, port_width=16)
+    zero = line_at(80)
+    raster.run_to(zero + END)
+    vdc.write(0, r.VRW, zero + END)
+    vdc.write16(2, 0x1234, zero + END)
+    assert vdc.bsy
+    vdc._serve = lambda chip: pytest.fail("the board was asked to serve a word already stored")
+    vdc.write16(2, 0x5678, zero + END + 8 * 16 + 10)  # nothing has run the chip up to here
 
 
 def test_the_16_bit_port_waits_once_and_stores_after_the_wait():

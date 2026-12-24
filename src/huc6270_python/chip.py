@@ -549,7 +549,7 @@ class Vdc:
         - SB is read as the access comes (HYPOTHESIS: where the chip takes it is not known)."""
         seq = self.seq
         start = seq.active_end
-        line, step = seq.line_to_come(mclk)
+        line, step = seq.line_to_come()
         if line is None or not self.regs.cr & r.CR_SPRITES:
             return start
         width = SPRITE_FETCH_DOTS[(self._mwr_cache >> 2) & 3] * seq.divider

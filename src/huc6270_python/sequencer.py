@@ -263,15 +263,18 @@ class Sequencer:
         else:
             self.lines_left = regs.vcr + FRONT_PORCH_EXTRA_LINES
 
-    def line_to_come(self, mclk: int) -> tuple[int | None, int]:
-        """For the blanking after the last display width, at `mclk`: the display line that the next
-        width will show (None if it shows none) and the time of that line's step. Every event up to
-        `mclk` has been run, or `mclk` is the coming end of the display width now running."""
+    def line_to_come(self) -> tuple[int | None, int]:
+        """For the blanking after the display width now running, or after the last one: the display
+        line that the next width will show (None if it shows none) and the time of that line's step.
+
+        Whether this line's step has run is asked of the events, not of a clock: a display width
+        that lasts until the next step ends at that step's own time, and a word that waits for its
+        end asks before the step, one written at that time after it."""
         step = self.origin + self.chip.hsync_clocks
-        if self.active_end <= step <= mclk:  # the line to come has had its step
-            return (self.display_count if self.display_line else None), step
-        if step < self.active_end:  # its sync has not fallen yet
-            step += self.chip.line_clocks
+        if not any(name == "step" for _, _, name in self._events):  # this line's has run
+            if self.active_end <= step:  # and its display has not begun: it is the line to come
+                return (self.display_count if self.display_line else None), step
+            step += self.chip.line_clocks  # the next line's, whose sync has not fallen
         if self.burst_mode:
             return None, step
         if self.vphase == VPhase.VDW and self.lines_left > 0:
