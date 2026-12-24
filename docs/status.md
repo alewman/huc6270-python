@@ -11,8 +11,8 @@ CHANGELOG.md). Measured on it, 2026-12-23:
 
 - 142 unit tests (104 and 38 new) pass on CPython 3.14.4 and on PyPy 7.3.20; pcengine-python's 225
   tests pass on CPython with this core.
-- Seeded faults: the full run caught 90 of 91. The other, no. 7, was not applied, because the text it
-  replaces had moved; it was mended and then caught in a run of its own. No full run since.
+- Seeded faults: **91 of 91 caught** at `db85496`, in five runs (four of 19, one of 15; `--only`), each with its own
+  check that the unfaulted copy passes.
 - Games: 24 cards, frames 1 to 600, against Mesen2 (OBSERVED). 19 do not change. Air Zonk is one frame
   nearer throughout. Of the 24 other changed frames (three Barbarian cards, After Burner II) 21 are
   nearer and **3 farther**: two by a write that the game's timer makes late, the third (Barbarian, Amiga
