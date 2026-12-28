@@ -17,6 +17,7 @@ from raster import Raster, reg, standard_display
 
 from huc6270_python import Vdc
 from huc6270_python import regs as r
+from huc6270_python.chip import ACCESS_LATENCY_DOTS
 
 FIRST_LINE = 25  # the frame line of display line 0 (VSW $02, VDS $17)
 END = 1357  # the display's end in the standard mode (HDS 2, HDW $1F, 5 MHz)
@@ -73,9 +74,10 @@ def word_written(vdc, raster, at):
 
 
 def let_go(vdc, raster, line, at):
-    """A word written `at` clocks into display line `line`: when it reaches the VRAM."""
+    """A word that wants the VRAM `at` clocks into display line `line`, so written its latency
+    earlier: when it reaches the VRAM."""
     zero = line_at(line)
-    word_written(vdc, raster, zero + at)
+    word_written(vdc, raster, zero + at - ACCESS_LATENCY_DOTS * vdc.seq.divider)
     while vdc.bsy:
         raster.run_to(raster.mclk + 1)
     return raster.mclk - zero
@@ -129,7 +131,7 @@ def test_before_and_after_the_fetch_the_blanking_is_the_cpus():
     vdc, raster, _ = make(8)
     assert let_go(vdc, raster, 80, end - 1) == end
     assert let_go(vdc, raster, 81, end) == end
-    assert let_go(vdc, raster, 82, end + 40) == end + 40
+    assert let_go(vdc, raster, 82, end + 8) == end + 8
     assert let_go(vdc, raster, 83, 260) == 260  # after the step, the fetch over
 
 
@@ -159,7 +161,8 @@ def test_a_fetch_that_runs_past_the_line_step_still_holds_the_vram():
     vdc, raster, _ = make(16, mwr=8)
     assert let_go(vdc, raster, 80, 1365 + 237 + 1) == 1634  # display line 81 has had its step
     assert let_go(vdc, raster, 126, 1365 + 237 + 1) == 1634  # 127, not yet 128
-    assert let_go(vdc, raster, 127, 1365 + 237 + 1) == 1365 + 237 + 1  # 128 has no sprites
+    # 128 has no sprites; the next dot, counted from the display's start (333 + 318 * 4)
+    assert let_go(vdc, raster, 127, 1365 + 237 + 1) == 1365 + 237 + 3
 
 
 @pytest.mark.parametrize("hdr", [0x0428, 0x0440])  # 41 characters, to just past the step; 65
@@ -170,10 +173,21 @@ def test_a_display_as_long_as_the_line_waits_for_the_line_to_come(hdr, at):
     # VM 3 leaves the CPU no slot in the display, so a word waits to its end, which is the step
     # itself. The fetch then has one character's time: two are left free before the display.
     vdc, raster, _ = make(16, hdr=hdr, mwr=3)
-    assert let_go(vdc, raster, 62, at) == STEP
+    free = STEP + 3 if at == STEP else STEP  # the next dot, counted from the display's start
+    assert let_go(vdc, raster, 62, at) == free
     assert let_go(vdc, raster, 63, at) == STEP + 32
     assert let_go(vdc, raster, 126, at) == STEP + 32
-    assert let_go(vdc, raster, 127, at) == STEP
+    assert let_go(vdc, raster, 127, at) == free
+
+
+@pytest.mark.parametrize("hdr", [0x0428, 0x0440])
+def test_a_word_written_at_the_step_that_ends_a_long_display(hdr):
+    # wanted 24 clocks after the step; the dots count from the display's start
+    vdc, raster, _ = make(16, hdr=hdr, mwr=3)
+    assert let_go(vdc, raster, 62, STEP + 24) == STEP + 27
+    assert let_go(vdc, raster, 63, STEP + 24) == STEP + 32
+    assert let_go(vdc, raster, 126, STEP + 24) == STEP + 32
+    assert let_go(vdc, raster, 127, STEP + 24) == STEP + 27
 
 
 def test_a_display_as_long_as_the_line_before_the_first_line_and_after_the_last():
@@ -272,7 +286,7 @@ def test_a_low_byte_held_leaves_the_words_whole():
     vdc.write(2, 0x78, zero + END + 15)
     assert vdc.vram[0x700] == 0x1234
     vdc.write(3, 0x56, raster.mclk + 45)
-    raster.advance(4)
+    raster.advance(45 + 28)
     assert vdc.vram[0x701] == 0x5678 and held == [8 * 16 - 15]
 
 
@@ -318,6 +332,8 @@ def test_the_16_bit_port_waits_once_and_stores_after_the_wait():
     vdc.write16(0, r.VRW, zero + END)
     vdc.write16(2, 0x1234, zero + END)
     vdc.write16(2, 0x5678, zero + END + 10)
-    assert not vdc.bsy  # let go with the VRAM free, so the second word is stored at once
+    assert vdc.vram[0x700] == 0x1234 and vdc.bsy  # let go; the second word has its own time
+    raster.run_to(zero + 1365 + 141 + 32)  # ready at END + 152, in the sync's first dots
+    assert not vdc.bsy
     assert held == [8 * 16 - 10]
     assert (vdc.vram[0x700], vdc.vram[0x701]) == (0x1234, 0x5678)

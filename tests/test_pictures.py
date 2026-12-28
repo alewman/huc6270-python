@@ -361,11 +361,11 @@ def test_a_vram_write_in_the_display_waits_for_the_next_cpu_slot():
     vdc, raster = make()
     line = (263 + FIRST_LINE + 10) * LINE_CLOCKS
     start = line + 237 + FIRST_DOT * 4
-    raster.run_to(start + 4)  # dot 1 of the display: the next slot is dot 2
+    raster.run_to(start + 4)  # dot 1 of the display: ready 6 dots later, so the slot is dot 8
     reg(vdc, r.MAWR, 0x0300, raster.mclk)
     reg(vdc, r.VRW, 0x5A5A, raster.mclk)
     assert vdc.bsy and vdc.read(0, raster.mclk) & r.BSY
-    raster.run_to(start + 7)
+    raster.run_to(start + 31)
     assert vdc.bsy
-    raster.run_to(start + 8)
+    raster.run_to(start + 32)
     assert not vdc.bsy and vdc.vram[0x300] == 0x5A5A

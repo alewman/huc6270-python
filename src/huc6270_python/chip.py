@@ -26,6 +26,10 @@ and *committed* at the next CPU slot of an 8-dot cycle counted from the display 
 (status bit 6) is set until then; a second data access while one is pending holds the CPU
 (RDY) until the first commits. Mednafen instead charges a statistical 1-cycle penalty (C4).
 
+No access is done at once, in the display or out of it: it takes `ACCESS_LATENCY_DOTS`, and one that
+falls in the first dots of the VDC's horizontal sync waits for their end (`Vdc.access_done`). TEST
+ROM: Covell's photographs of VRAM block transfers on a PC Engine.
+
 In the blanking before a display line the sprite pattern fetch takes the VRAM the same way
 (`Vdc.sprite_fetch_end`). What carries it: DOC for the slots taken from the CPU, OBSERVED on Mesen2
 for the wait and its start. Beetle PCE has no such wait; no console has been asked.
@@ -73,8 +77,23 @@ CPU_SLOTS = ((0, 2, 4, 6), (2,), (2,), ())
 SPRITE_FETCH_DOTS = (4, 4, 8, 16)
 
 # The registers whose writes wait for a VRAM access still pending, either byte. OBSERVED on Mesen2,
-# byte by byte (pcengine-python docs/sprite-fetch.md); Beetle PCE could not be asked there.
+# byte by byte (pcengine-python docs/sprite-fetch.md); Beetle PCE could not be asked there. TEST ROM
+# for VWR's low byte: only its wait can make a block transfer to VRAM as long as Covell's
+# photographs show it (pcengine-python docs/vram-access.md).
 HELD_REGISTERS = (r.MAWR, r.MARR, r.VRW)
+
+# From a CPU access to the word stored or in the read buffer, before any wait for a slot: 6 dots.
+# FITTED to a TEST ROM: Covell's CPU test, "X-cycle" screen, six VRAM block transfers on a PC Engine
+# at the 5 MHz dot clock, two photographs. 5 and 7 do not fit with a wait to the next dot. That it
+# counts dots at 7 and 10 MHz: OBSERVED on Mesen2, near 5 to 6 (its docs/vram-access.md).
+ACCESS_LATENCY_DOTS = 6
+# No CPU access is done in the first 8 dots of the VDC's horizontal sync, on any line. TEST ROM
+# (the same) for a stop of 6 to 10 dots once a line; its place OBSERVED on Mesen2 in eight line
+# geometries, the photographs allowing it and a few others. What the chip does there: not known.
+SYNC_WINDOW_DOTS = 8
+# The VDC's sync begins (HDE + 1) characters after its display width ends, or when the VCE's sync
+# reaches it: master clocks after `hsync` falls in this model. FITTED: Mesen2's place, on our scale.
+SYNC_REACHES_VDC_CLOCKS = 141
 
 
 class Vdc:
@@ -510,9 +529,24 @@ class Vdc:
         if self.dma.busy:  # waits for the transfer; its end commits (BSY meanwhile)
             self._commit_at = 1 << 62
             return
-        self._commit_at = self.slot_time(mclk)
-        if self._commit_at <= mclk:
-            self.commit_pending()
+        self._commit_at = self.access_done(mclk)
+
+    def access_done(self, mclk: int) -> int:
+        """When the access made at `mclk` is done: `ACCESS_LATENCY_DOTS` later at the next dot, then
+        at the CPU's next slot (`slot_time`), and not in the first `SYNC_WINDOW_DOTS` of the
+        horizontal sync."""
+        seq = self.seq
+        when = mclk + ACCESS_LATENCY_DOTS * seq.divider
+        when += (seq.active_start - when) % seq.divider  # the dots count from the display's start
+        when = self.slot_time(when)
+        # the VCE's sync after the display last shown: this line's own until its display starts
+        sync = seq.origin if seq.active_start < seq.origin else seq.origin + self.line_clocks
+        window = sync + SYNC_REACHES_VDC_CLOCKS
+        own = seq.active_end + (self.regs.hde + 1) * 8 * seq.divider
+        if window - self.line_clocks < own < window:  # not an old one, of a line that had a display
+            window = own
+        end = window + SYNC_WINDOW_DOTS * seq.divider
+        return end if window <= when < end else when
 
     def slot_time(self, mclk: int) -> int:
         """Earliest time at or after `mclk` that the CPU owns a VRAM slot (U1, provisional): in the

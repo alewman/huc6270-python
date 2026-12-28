@@ -451,6 +451,103 @@ FAULTS = [
         "        if self.raw_pixels:\n            # The DISP pin",
         "        if True:\n            # The DISP pin",
     ),
+    # a CPU access: its latency and the stop in the sync
+    (
+        "access time: 5 dots of latency",
+        "chip.py",
+        "ACCESS_LATENCY_DOTS = 6",
+        "ACCESS_LATENCY_DOTS = 5",
+    ),
+    (
+        "access time: 7 dots of latency",
+        "chip.py",
+        "ACCESS_LATENCY_DOTS = 6",
+        "ACCESS_LATENCY_DOTS = 7",
+    ),
+    (
+        "access time: the latency counted at 5 MHz whatever the dot clock",
+        "chip.py",
+        "when = mclk + ACCESS_LATENCY_DOTS * seq.divider",
+        "when = mclk + ACCESS_LATENCY_DOTS * 4",
+    ),
+    (
+        "access time: no wait for the next dot",
+        "chip.py",
+        "        when += (seq.active_start - when) % seq.divider",
+        "        when += 0 * (seq.active_start - when) % seq.divider",
+    ),
+    (
+        "access time: the slot looked for before the latency",
+        "chip.py",
+        "        when = self.slot_time(when)\n",
+        "        when = self.slot_time(mclk) + when - mclk\n",
+    ),
+    (
+        "access time: no wait for a slot in the display",
+        "chip.py",
+        "        when = self.slot_time(when)\n",
+        "        when = when\n",
+    ),
+    (
+        "access time: the stop is 7 dots long",
+        "chip.py",
+        "SYNC_WINDOW_DOTS = 8",
+        "SYNC_WINDOW_DOTS = 7",
+    ),
+    (
+        "access time: the stop is 9 dots long",
+        "chip.py",
+        "SYNC_WINDOW_DOTS = 8",
+        "SYNC_WINDOW_DOTS = 9",
+    ),
+    (
+        "access time: the stop is 4 clocks early",
+        "chip.py",
+        "SYNC_REACHES_VDC_CLOCKS = 141",
+        "SYNC_REACHES_VDC_CLOCKS = 137",
+    ),
+    (
+        "access time: the stop ends one clock late",
+        "chip.py",
+        "return end if window <= when < end else when",
+        "return end if window <= when <= end + 3 else when",
+    ),
+    (
+        "access time: the stop holds nothing at its first clock",
+        "chip.py",
+        "return end if window <= when < end else when",
+        "return end if window < when < end else when",
+    ),
+    (
+        "access time: the VDC's own sync does not begin the stop",
+        "chip.py",
+        "        if window - self.line_clocks < own < window:",
+        "        if False:",
+    ),
+    (
+        "access time: the VDC's own sync one character early",
+        "chip.py",
+        "seq.active_end + (self.regs.hde + 1) * 8",
+        "seq.active_end + self.regs.hde * 8",
+    ),
+    (
+        "access time: the VCE's sync of the line before",
+        "chip.py",
+        "else seq.origin + self.line_clocks\n        window",
+        "else seq.origin\n        window",
+    ),
+    (
+        "access time: the sync still counted from the line before",
+        "chip.py",
+        "sync = seq.origin if seq.active_start < seq.origin else seq.origin",
+        "sync = seq.origin",
+    ),
+    (
+        "access time: an old display's sync still counts",
+        "chip.py",
+        "if window - self.line_clocks < own < window:",
+        "if own < window:",
+    ),
     # the sprite fetch: when the VRAM is taken
     (
         "sprite fetch: SM 1 takes 8 dots",

@@ -253,13 +253,14 @@ def test_display_start_follows_hds_and_the_sync():
 
 def test_burst_mode_is_taken_when_the_frame_begins():
     """CR SB = BB = 0 at the VDC's frame start holds the frame in burst mode [mfr: CR]: no line
-    draws, and a VRAM write in the display period is not held for a slot."""
+    draws, and a VRAM write in the display period waits for no slot."""
     vdc, raster = make(cr=0x0008)
     raster.run_frames(2)
     raster.step_until(lambda: vdc.seq.vphase == 2)
     assert vdc.seq.burst_mode and not vdc.seq.display_line
     reg(vdc, r.MAWR, 0x0100, raster.mclk)
     reg(vdc, r.VRW, 0xBEEF, raster.mclk)
+    raster.advance(6 * 4 + 3)  # its latency, to a dot
     assert vdc.vram[0x100] == 0xBEEF and not vdc.bsy
 
 

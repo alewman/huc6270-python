@@ -40,6 +40,7 @@ def test_vram_write_commits_on_the_msb_and_increments_mawr():
     vdc.write(2, 0x34, 0)
     assert vdc.vram[0x100] == 0  # the LSB goes to the latch only
     vdc.write(3, 0x12, 0)
+    vdc.catch_up(100)
     assert vdc.vram[0x100] == 0x1234
     assert vdc.regs.value[r.MAWR] == 0x0101
 
@@ -52,7 +53,8 @@ def test_writing_the_lsb_repeatedly_changes_only_the_latch_and_msb_reuses_it():
     vdc.write(2, 0x22, 0)
     assert vdc.regs.value[r.MAWR] == 0
     vdc.write(3, 0xA0, 0)
-    vdc.write(3, 0xB0, 0)  # the previously latched LSB is used again
+    vdc.write(3, 0xB0, 100)  # the previously latched LSB is used again
+    vdc.catch_up(200)
     assert vdc.vram[0] == 0xA022
     assert vdc.vram[1] == 0xB022
 
@@ -129,7 +131,8 @@ def test_mirrored_vram_half_ignores_writes_and_reads_zero_u23():
     select(vdc, r.VRW)
     vdc.write(2, 0x11, 0)
     vdc.write(3, 0x22, 0)
-    assert all(word == 0 for word in vdc.vram)
+    vdc.catch_up(100)
+    assert not vdc.bsy and all(word == 0 for word in vdc.vram)
     reg(vdc, r.MARR, 0x8000)
     select(vdc, r.VRW)
     assert vdc.read(2, 0) == 0

@@ -30,6 +30,12 @@
   by review): its taking point is past the next line's sync, and the display started at BYR + 1.
   It starts at BYR at every HDS now. No known game sets it. `Sequencer._stepped` is gone; a scroll
   taken before the line step is the event "early latch". One test, one fault (72).
+- **UNDER TRIAL, on branch `farther-2026-12-27` only: a CPU access to VRAM takes time** (behaviour). It
+  is done 6 dots after it is made, at the next dot and slot, and not in the first 8 dots of the VDC's
+  horizontal sync; it was done at once in the blanking and at the next slot in the display. TEST ROM
+  (Covell's photographs) for the 6 dots and that there is a stop, the numbers FITTED; the stop's place
+  OBSERVED on Mesen2: pcengine-python docs/vram-access.md. Two of that board's five control cards lose
+  a frame each. No saved field changes.
 - **UNDER TRIAL, on branch `sprite-fetch-2026-12-23` only: the CPU waits while sprites are fetched**
   (2026-12-23, behaviour), in two halves. (1) From the end
   of the display width the VRAM is taken for 4 dots a pattern of the line to come (8 at SM 2, 16 at SM

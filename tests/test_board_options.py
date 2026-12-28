@@ -82,7 +82,8 @@ def test_a_word_write_to_vwr_writes_vram_and_steps_mawr():
     vdc = Vdc(port_width=16)
     word_reg(vdc, r.MAWR, 0x0100)
     word_reg(vdc, r.VRW, 0x1234)
-    vdc.write16(2, 0xABCD, 0)  # VWR stays selected
+    vdc.write16(2, 0xABCD, 100)  # VWR stays selected; the first word is stored by now
+    vdc.catch_up(200)
     assert vdc.vram[0x100] == 0x1234 and vdc.vram[0x101] == 0xABCD
     assert vdc.regs.value[r.MAWR] == 0x0102
 
@@ -144,7 +145,7 @@ def run_both(script, seed):
                 vdc.write(0, value & 0xFF, t)
             elif op == "w":
                 vdc.write(2, value & 0xFF, t)
-                vdc.write(3, value >> 8, t)
+                vdc.write(3, value >> 8, raster.mclk + held[8])  # the first byte may have waited
             elif port == 0:
                 out[8].append(vdc.read(0, t))
             else:

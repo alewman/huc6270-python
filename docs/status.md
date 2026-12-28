@@ -6,6 +6,12 @@ is the Python specification of the HuC6270. Nothing here ran on a real console; 
 evidence is tagged in the modules, and the machines that depend on the core judge it again
 (below).
 
+**Branch `farther-2026-12-27`, on top of the next: a second rule UNDER TRIAL** (a CPU access to VRAM takes
+6 dots, and none is done in the first 8 dots of the sync; CHANGELOG.md, pcengine-python
+docs/vram-access.md). 177 unit tests pass on CPython. 116 of 116 seeded faults are caught, but not in one
+run: 111 in the full one, then the five missed ones with new tests, after a small rewrite of the
+stop's place; 12 were run again on it. PyPy's unit tests were not run.
+
 **Branch `sprite-fetch-2026-12-23`: a rule UNDER TRIAL** (the CPU waits while sprites are fetched;
 CHANGELOG.md). Measured on it, 2026-12-23:
 
